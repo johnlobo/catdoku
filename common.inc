@@ -19,7 +19,7 @@
 .globl fwk_audio_init_music, fwk_audio_init_sfx, fwk_audio_start, fwk_audio_stop, fwk_audio_play_sfx
 .globl audio_songStart, audio_sfxSoundEffects
 .globl board_load_level, board_get_cell, board_set_cell, board_check_win, board_get_hint, board_get_mark
-.globl menu_update, level_select_update, rules_update, confirm_new_update, game_update, game_draw_number_at, game_format_number, game_seconds_buf, game_prev_best, game_new_best, current_level_id, level_select_diff, level_select_item, menu_dirty, menu_title_box, menu_text_centred
+.globl menu_update, level_select_update, rules_update, confirm_new_update, game_update, game_draw_number_at, game_format_number, game_seconds_buf, game_prev_best, game_new_best, game_lives, game_hints_used, current_level_id, level_select_diff, level_select_item, menu_dirty, menu_title_box, menu_text_centred
 .globl str_game_time
 .globl str_game_victory
 .globl str_timeup
@@ -49,6 +49,7 @@ STATE_TIMEUP = 5
 STATE_LOST = 6                    ; a cat on a cell without one: game over
 STATE_RULES = 7                   ; rules screen, from the main menu
 STATE_CONFIRM_NEW = 8             ; NEW GAME with progress: confirm erasing it
+STATE_LIFE_LOST = 9               ; a wrong cat with a life left: the window
 
 ;; ---- Main menu: NEW GAME, CONTINUE, RULES, AUTO MARK (boxes of the design) ----
 MENU_BOX_X = 35
@@ -79,6 +80,12 @@ TIME_BOX_Y = 10
 TIME_BOX_W = 48
 TIME_BOX_H = 13
 TIME_TEXT_Y = 14
+LIVES_BOX_X = 10                  ; LIVES box, left of TIME (same height: lines 9..23)
+LIVES_BOX_Y = 9
+LIVES_BOX_W = 40
+LIVES_BOX_H = 15
+LIVES_TEXT_X = 16                 ; "LIVES:1": 27 pixels centred in the box
+HINT_COST_SECONDS = 15            ; hint k of a game adds k * 15 s
 
 ;; ---- Help bar (backgrounds: x 6..153, text rows 186..191) ----
 HELP_X = 6
@@ -104,7 +111,9 @@ INPUT_BACK = 0x80
 ;; ---- Cursor key repeat (frames, 50 per second) ----
 
 ;; ---- CATDOKU.SAV: the unfinished game (save.s) ----
-SAVE_RESUME_OFFSET = 8            ; level id (0xFF none), seconds (2), 81 cells
+SAVE_RESUME_OFFSET = 8            ; level id (0xFF none), seconds (2), 81 cells, lives, hints
+SAVE_RESUME_LIVES = 84            ; offsets inside the unfinished game
+SAVE_RESUME_HINTS = 85
 
 ;; ---- Hints (hint.s, tests/hint_model.py) ----
 HINT_NONE = 0

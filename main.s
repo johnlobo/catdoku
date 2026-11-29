@@ -89,6 +89,8 @@ main_loop:
     jp z, main_rules
     cp #STATE_CONFIRM_NEW
     jp z, main_confirm_new
+    cp #STATE_LIFE_LOST
+    jp z, main_life_lost
     jr main_loop
 
 main_menu:
@@ -242,13 +244,34 @@ _mt_wait:
     jp z, main_loop
     jp _main_to_level_select
 
-main_lost:
-    ;; A box over the board, drawn once, then back to level select
+main_life_lost:
+    ;; The life is gone: a window over the board, drawn once; any key goes
+    ;; back to the game (full redraw, the clock restarts).
     ld a, (game_dirty)
     or a
-    jr z, _ml_wait
+    jr z, _mll_wait
     xor a
     ld (game_dirty), a
+    ld iy, #str_lost_1            ; "NO CAT THERE"
+    ld hl, #str_life_lost
+    call _ml_window
+_mll_wait:
+    ld a, (fwk_input_pressed)
+    or a
+    jp z, main_loop
+    ld a, #STATE_GAME
+    ld (game_state), a
+    ld a, #1
+    ld (game_dirty), a
+    jp main_loop
+
+;; _ml_window
+;;   In: IY = first line (yellow), HL = second line (white). The ML_BOX window
+;;   over the board with both lines and PRESS ANY KEY.
+;;   Modifies: AF, BC, DE, HL, IX, IY.
+_ml_window:
+    push hl
+    push iy
     ld b, #ML_BOX_X
     ld c, #ML_BOX_Y
     ld d, #ML_BOX_W
@@ -256,13 +279,13 @@ main_lost:
     ld h, #PEN_ORANGE
     ld l, #PEN_DARK_RED
     call ui_box
-    ld iy, #str_lost_1
+    pop iy
     ld b, #ML_BOX_X
     ld d, #ML_BOX_W
     ld c, #ML_BOX_Y + 6
     ld a, #PEN_YELLOW
     call ui_text_in
-    ld iy, #str_lost_2
+    pop iy
     ld b, #ML_BOX_X
     ld d, #ML_BOX_W
     ld c, #ML_BOX_Y + 16
@@ -273,7 +296,18 @@ main_lost:
     ld d, #ML_BOX_W
     ld c, #ML_BOX_Y + 26
     ld a, #PEN_WHITE
-    call ui_text_in
+    jp ui_text_in
+
+main_lost:
+    ;; A box over the board, drawn once, then back to level select
+    ld a, (game_dirty)
+    or a
+    jr z, _ml_wait
+    xor a
+    ld (game_dirty), a
+    ld iy, #str_lost_1            ; "NO CAT THERE"
+    ld hl, #str_lost_2            ; "GAME OVER"
+    call _ml_window
 _ml_wait:
     ld a, (fwk_input_pressed)
     or a
@@ -291,6 +325,7 @@ ML_BOX_W = 88
 ML_BOX_H = 39
 str_lost_1: .asciz "NO CAT THERE"
 str_lost_2: .asciz "GAME OVER"
+str_life_lost: .asciz "0 LIVES LEFT"
 str_press_key: .asciz "PRESS ANY KEY"
 str_best: .asciz "BEST:"
 str_new_best: .asciz "NEW BEST!"

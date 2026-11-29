@@ -318,8 +318,11 @@ menu_start_level::
     ld (game_timer_base), a
     ld (game_timer_base + 1), a
     ld (game_won), a
+    ld (game_hints_used), a
     ld (cursor_row), a
     ld (cursor_col), a
+    ld a, #1
+    ld (game_lives), a
     ld a, (current_level_id)
     call board_load_level
     ld a, #STATE_GAME
@@ -332,6 +335,10 @@ menu_start_level::
 ;; board_set_cell, so the found cats are counted) and its time.
 _mu_resume:
     call menu_start_level
+    ld a, (catdoku_save_buffer + SAVE_RESUME_OFFSET + SAVE_RESUME_LIVES)
+    ld (game_lives), a
+    ld a, (catdoku_save_buffer + SAVE_RESUME_OFFSET + SAVE_RESUME_HINTS)
+    ld (game_hints_used), a
     ld hl, (catdoku_save_buffer + SAVE_RESUME_OFFSET + 1)
     ld (game_timer_base), hl
     ld (game_timer_seconds), hl
@@ -736,8 +743,12 @@ rules_lines:
     .dw str_rules_5
     .db 122
     .dw str_rules_6
-    .db 144
+    .db 140
     .dw str_rules_7
+    .db 150
+    .dw str_rules_8
+    .db 164
+    .dw str_rules_9
     .db 0
 str_rules_title: .asciz "RULES"
 str_rules_1: .asciz "PLACE ONE CAT IN EVERY ROW"
@@ -746,7 +757,9 @@ str_rules_3: .asciz "AND IN EVERY COLOUR REGION"
 str_rules_4: .asciz "CATS NEVER TOUCH EACH OTHER"
 str_rules_5: .asciz "NOT EVEN DIAGONALLY"
 str_rules_6: .asciz "NO GUESSING NEEDED: MARK WITH X"
-str_rules_7: .asciz "A CAT IN THE WRONG CELL ENDS THE GAME"
+str_rules_7: .asciz "A WRONG CAT COSTS YOUR ONLY LIFE"
+str_rules_8: .asciz "THE SECOND ONE ENDS THE GAME"
+str_rules_9: .asciz "HINTS ADD TIME: 15 S THEN 30 THEN 45"
 str_rules_key: .asciz "PRESS ANY KEY"
 
 ;; ----------------------------------------------------------------------------

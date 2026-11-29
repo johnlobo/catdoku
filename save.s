@@ -13,21 +13,25 @@
 .area _DATA
 
 ;; "CATDOKU" + version, then the unfinished game (level id, 0xFF for none;
-;; seconds, low and high; the 81 cells of catdoku_marks), then one 5-byte
+;; seconds, low and high; the 81 cells of catdoku_marks; lives left; hints
+;; used), then one 5-byte
 ;; entry per completed level: level id, time low, time high, 0, 0. 0xFF ends
 ;; the list. Bit 7 of the version byte (offset 7) is the AUTO MARK option.
 SAVE_HEADER_SIZE = 8
-SAVE_RESUME_SIZE = 84
-SAVE_ENTRIES_OFFSET = 92          ; SAVE_RESUME_OFFSET (common.inc) + SAVE_RESUME_SIZE
+SAVE_RESUME_SIZE = 86
+SAVE_ENTRIES_OFFSET = 94          ; SAVE_RESUME_OFFSET (common.inc) + SAVE_RESUME_SIZE
 SAVE_ENTRY_SIZE = 5
+SAVE_ENTRIES_V3 = 92              ; where version 3 kept its entries
 SAVE_FLAGS_OFFSET = 7
 SAVE_FLAG_AUTO_MARK = 0x80
-;; Version 3 adds the unfinished game. Version 2 has the same levels: its
-;; entries move after the new block. A version-1 file refers to other
-;; boards, so loading one forgets its progress and keeps AUTO MARK.
-SAVE_VERSION = 3
+;; Version 3 added the unfinished game, version 4 its lives and hints used.
+;; Versions 2 and 3 have the same levels: their entries move after the
+;; current block (a version-3 unfinished game gets 1 life and 0 hints). A
+;; version-1 file refers to other boards, so loading one forgets its progress
+;; and keeps AUTO MARK.
+SAVE_VERSION = 4
 SAVE_ENTRIES_SIZE = 1000          ; CATDOKU_NUM_LEVELS * SAVE_ENTRY_SIZE
-SAVE_BUFFER_SIZE = 1092           ; SAVE_ENTRIES_OFFSET + SAVE_ENTRIES_SIZE
+SAVE_BUFFER_SIZE = 1094           ; SAVE_ENTRIES_OFFSET + SAVE_ENTRIES_SIZE
 
 catdoku_save_buffer:: .ds SAVE_BUFFER_SIZE
 catdoku_save_count:: .db 0        ; number of completed levels in buffer
@@ -93,6 +97,8 @@ save_load::
     and #0x7F
     cp #SAVE_VERSION
     jr z, _sl_current
+    cp #3
+    jr z, _sl_from_3
     cp #2
     jr z, _sl_from_2
     ;; Another version: its levels are other boards. Keep only AUTO MARK.
@@ -119,15 +125,25 @@ _sl_counted:
     ld a, c
     jr _sl_done
 
+_sl_from_3:
+    ;; Version 3: entries from offset 92 move to SAVE_ENTRIES_OFFSET (copied
+    ;; backwards, the areas overlap); its unfinished game gets 1 life, 0 hints.
+    ld hl, #catdoku_save_buffer + SAVE_ENTRIES_V3 + SAVE_ENTRIES_SIZE - 1
+    call _sl_move_entries
+    ld a, #1
+    ld (catdoku_save_buffer + SAVE_RESUME_OFFSET + SAVE_RESUME_LIVES), a
+    xor a
+    ld (catdoku_save_buffer + SAVE_RESUME_OFFSET + SAVE_RESUME_HINTS), a
+    jr _sl_version
+
 _sl_from_2:
-    ;; Version 2: entries from offset 8 move to SAVE_ENTRIES_OFFSET (copied
-    ;; backwards, the areas overlap), no unfinished game, version 3.
+    ;; Version 2: entries from offset 8 move to SAVE_ENTRIES_OFFSET, no
+    ;; unfinished game.
     ld hl, #catdoku_save_buffer + SAVE_HEADER_SIZE + SAVE_ENTRIES_SIZE - 1
-    ld de, #catdoku_save_buffer + SAVE_BUFFER_SIZE - 1
-    ld bc, #SAVE_ENTRIES_SIZE
-    lddr
+    call _sl_move_entries
     ld a, #0xFF
     ld (catdoku_save_buffer + SAVE_RESUME_OFFSET), a
+_sl_version:
     ld a, (catdoku_save_buffer + SAVE_FLAGS_OFFSET)
     and #SAVE_FLAG_AUTO_MARK
     or #SAVE_VERSION
@@ -156,6 +172,14 @@ _sl_done:
     ld (catdoku_save_count), a
     ld a, #1
     ld (catdoku_save_loaded), a
+    ret
+
+;; In: HL = last byte of the old entries. Moves them to SAVE_ENTRIES_OFFSET
+;; (backwards: the areas overlap). Modifies: BC, DE, HL.
+_sl_move_entries:
+    ld de, #catdoku_save_buffer + SAVE_BUFFER_SIZE - 1
+    ld bc, #SAVE_ENTRIES_SIZE
+    lddr
     ret
 
 _save_magic: .ascii "CATDOKU"
@@ -312,8 +336,9 @@ save_write_settings::
 ;;   Out: A = level id of the unfinished game, 0xFF when there is none.
 ;;   Modifies: AF.
 ;; save_store_resume
-;;   Keeps the game in progress (current_level_id, game_timer_seconds and
-;;   catdoku_marks) as the unfinished game and writes CATDOKU.SAV.
+;;   Keeps the game in progress (current_level_id, game_timer_seconds,
+;;   catdoku_marks, game_lives and game_hints_used) as the unfinished game and
+;;   writes CATDOKU.SAV.
 ;;   Modifies: AF, BC, DE, HL, IX, IY.
 ;; save_forget_resume
 ;;   In: A = level id. When it is the unfinished game, forgets it and writes
@@ -334,6 +359,10 @@ save_store_resume::
     ld de, #catdoku_save_buffer + SAVE_RESUME_OFFSET + 3
     ld bc, #CATDOKU_MAX_CELLS
     ldir
+    ld a, (game_lives)
+    ld (catdoku_save_buffer + SAVE_RESUME_OFFSET + SAVE_RESUME_LIVES), a
+    ld a, (game_hints_used)
+    ld (catdoku_save_buffer + SAVE_RESUME_OFFSET + SAVE_RESUME_HINTS), a
     jp save_write_settings
 
 save_forget_resume::
