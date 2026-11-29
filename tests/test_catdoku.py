@@ -324,6 +324,83 @@ class Emulator(unittest.TestCase):
         box = common_constant("MENU_TITLE_BOX_H")
         self.assertIn(fill, screen[16 + box - 2], "the box is shorter than MENU_TITLE_BOX_H")
 
+    # -- clock, time limits and the victory screen --------------------------------
+    @staticmethod
+    def word(emu, symbol: str) -> int:
+        low, high = emu.read(symbol, 2)
+        return low | high << 8
+
+    @staticmethod
+    def write_word(emu, symbol: str, value: int):
+        address = next(int(line.split()[2], 16) for line in NOI.read_text().splitlines()
+                       if line.split()[1:2] == [symbol])
+        emu.write(address, value & 0xFF)
+        emu.write(address + 1, value >> 8)
+
+    def solve(self, emu):
+        """Puts every cat of the solution (catdoku_cats) with RETURN."""
+        n = self.byte(emu, "catdoku_n")
+        cats = emu.read("catdoku_cats", 2 * n)
+        for i in range(n):
+            emu.write("cursor_row", cats[2 * i])
+            emu.write("cursor_col", cats[2 * i + 1])
+            self.tap(emu, "return", 20)
+
+    def test_the_clock_keeps_under_a_second_of_frames_and_shows_four_digits(self):
+        emu = self.boot()
+        self.open_level(emu, 4)
+        self.write_word(emu, "game_timer_base", 1004)
+        emu.run(200)                       # 4 more seconds
+        seconds = self.word(emu, "game_timer_seconds")
+        self.assertIn(seconds, (1007, 1008), "the base plus the frames played")
+        pending = (self.word(emu, "fwk_system_frame_count") - self.word(emu, "game_timer_start")) & 0xFFFF
+        self.assertLess(pending, 50, "whole seconds must leave game_timer_start (16-bit wrap after 1310 s)")
+        self.assertEqual(emu.read("game_time_digits", 5), f"{seconds}".encode() + b"\0", "TIME shows 4 digits")
+
+    def test_each_difficulty_has_its_time_limit(self):
+        limits = (1000, 1000, 1500, 2000, 3000)
+        for difficulty in (0, 2, 4):
+            limit = limits[difficulty]
+            emu = self.boot()
+            self.open_level(emu, difficulty)
+            self.write_word(emu, "game_timer_base", limit - 3)
+            emu.run(50)
+            self.assertEqual(self.byte(emu, "game_state"), 2, f"difficulty {difficulty}: too early")
+            emu.run(150)
+            self.assertEqual(self.byte(emu, "game_state"), common_constant("STATE_TIMEUP"),
+                             f"difficulty {difficulty}: no TIME UP at {limit} s")
+
+    def test_victory_shows_the_best_and_return_plays_the_next_level(self):
+        emu = self.boot()
+        self.open_level(emu)
+        self.solve(emu)
+        emu.run(200)                       # saving
+        self.assertEqual(self.byte(emu, "game_state"), common_constant("STATE_VICTORY"))
+        self.assertEqual(self.byte(emu, "game_new_best"), 1, "first win: NEW BEST!")
+        best = self.word(emu, "game_timer_seconds")
+        line = self.pens(emu)[common_constant("MV_BEST_Y") + 2]
+        self.assertIn(PEN_YELLOW, line)
+        self.assertNotIn(PEN_WHITE, line, "NEW BEST! has no white number")
+        self.tap(emu, "return", 150)       # next level
+        self.assertEqual(self.byte(emu, "game_state"), 2)
+        self.assertEqual(self.byte(emu, "current_level_id"), 1)
+        self.assertEqual((self.byte(emu, "level_select_diff"), self.byte(emu, "level_select_item")), (0, 1))
+
+        # Level 0 again, slower: the old best is shown and kept
+        self.tap(emu, "esc", 200)          # keeps the game, level select
+        self.tap(emu, "left", 20)
+        self.tap(emu, "return", 150)
+        self.assertEqual(self.byte(emu, "current_level_id"), 0)
+        self.write_word(emu, "game_timer_base", best + 50)
+        self.solve(emu)
+        emu.run(200)
+        self.assertEqual(self.byte(emu, "game_state"), common_constant("STATE_VICTORY"))
+        self.assertEqual(self.byte(emu, "game_new_best"), 0)
+        self.assertEqual(self.word(emu, "game_prev_best"), best)
+        self.assertIn(PEN_WHITE, self.pens(emu)[common_constant("MV_BEST_Y") + 2], "BEST:n: white number")
+        self.tap(emu, "esc", 100)
+        self.assertEqual(self.byte(emu, "game_state"), STATE_LEVEL_SELECT)
+
     def test_held_cursor_repeats_after_15_frames_then_every_4(self):
         emu = self.boot()
         self.open_level(emu)

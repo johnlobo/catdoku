@@ -80,9 +80,9 @@ main_loop:
     cp #STATE_GAME
     jr z, main_game
     cp #STATE_VICTORY
-    jr z, main_victory
+    jp z, main_victory
     cp #STATE_TIMEUP
-    jr z, main_timeup
+    jp z, main_timeup
     cp #STATE_LOST
     jp z, main_lost               ; too far for jr
     cp #STATE_RULES
@@ -112,7 +112,9 @@ main_game:
     jr main_loop
 
 main_victory:
-    ;; Drawn once (game_dirty is set by the win), then wait for a key
+    ;; Drawn once (game_dirty is set by the win): the title, the time, the
+    ;; previous best or NEW BEST!, then RETURN plays the next level and ESC
+    ;; goes back to level select.
     ld a, (game_dirty)
     or a
     jr z, _mv_wait
@@ -121,24 +123,105 @@ main_victory:
     ld a, #UI_BG_PLAIN
     call ui_show_background
     ld iy, #str_game_victory      ; "LEVEL COMPLETE!" in a title box
-    ld c, #70
+    ld c, #MV_TITLE_Y
     call menu_title_box
     ld iy, #str_game_time         ; "TIME:" yellow, the seconds white
-    ld b, #MV_TIME_X
-    ld c, #105
-    ld a, #PEN_YELLOW
-    call ui_text
     ld hl, (game_timer_seconds)
-    ld c, #105
-    ld a, #PEN_WHITE
-    call game_draw_number_at
-    ld iy, #str_press_key
+    ld c, #MV_TIME_Y
+    call _mv_label_number
+    ld a, (game_new_best)
+    or a
+    jr z, _mv_old_best
+    ld iy, #str_new_best
+    ld c, #MV_BEST_Y
+    ld a, #PEN_YELLOW
+    call menu_text_centred
+    jr _mv_help
+_mv_old_best:
+    ld iy, #str_best
+    ld hl, (game_prev_best)
+    ld c, #MV_BEST_Y
+    call _mv_label_number
+_mv_help:
+    ld iy, #str_victory_help
+    ld a, (current_level_id)
+    cp #CATDOKU_NUM_LEVELS - 1
+    jr c, _mv_help_draw
+    ld iy, #str_victory_help_last ; the last level has no next one
+_mv_help_draw:
     call ui_help_centred
 _mv_wait:
     ld a, (fwk_input_pressed)
-    or a
+    bit 7, a                      ; INPUT_BACK: level select
+    jp nz, _main_to_level_select
+    and #INPUT_CAT                ; RETURN: the next level
     jp z, main_loop
-    jp _main_to_level_select
+    ld a, (current_level_id)
+    inc a
+    cp #CATDOKU_NUM_LEVELS
+    jp nc, _main_to_level_select
+    ;; The level select shows the new level when we get back to it
+    ld c, #0
+_mv_diff:
+    cp #CATDOKU_LEVELS_PER_DIFF
+    jr c, _mv_diff_done
+    sub #CATDOKU_LEVELS_PER_DIFF
+    inc c
+    jr _mv_diff
+_mv_diff_done:
+    ld (level_select_item), a
+    ld a, c
+    ld (level_select_diff), a
+    ld a, (current_level_id)
+    inc a
+    call menu_start_level
+    jp main_loop
+
+;; _mv_label_number
+;;   In: IY = label, HL = number, C = line. Draws "<label><number>" centred on
+;;   the screen, the label yellow and the number white.
+;;   Modifies: AF, BC, DE, HL, IX, IY.
+_mv_label_number:
+    push bc
+    push iy
+    call game_format_number       ; game_seconds_buf
+    pop iy
+    push iy
+    ld e, #0                      ; E = characters in label + number
+    push iy
+    pop hl
+    call _mv_count
+    ld hl, #game_seconds_buf
+    call _mv_count
+    ld a, e
+    add a, a
+    add a, a
+    dec a                         ; width in pixels
+    ld d, a
+    ld a, #160
+    sub d
+    srl a
+    ld b, a
+    pop iy
+    pop de                        ; E = line (pushed as C)
+    ld c, e
+    push bc
+    ld a, #PEN_YELLOW
+    call ui_text                  ; B = x after the label
+    pop de
+    ld c, e
+    ld iy, #game_seconds_buf
+    ld a, #PEN_WHITE
+    jp ui_text
+
+;; E += length of the NUL-ended string at HL. Modifies: AF, HL, E.
+_mv_count:
+    ld a, (hl)
+    or a
+    ret z
+    inc hl
+    inc e
+    jr _mv_count
 
 main_timeup:
     ld a, (game_dirty)
@@ -202,7 +285,6 @@ _main_to_level_select:
     ld (menu_dirty), a
     jp main_loop
 
-MV_TIME_X = 62                    ; "TIME:999": 32 pixels, (160 - 32) / 2 - 2
 ML_BOX_X = 36                     ; game over box over the board
 ML_BOX_Y = 80
 ML_BOX_W = 88
@@ -210,6 +292,10 @@ ML_BOX_H = 39
 str_lost_1: .asciz "NO CAT THERE"
 str_lost_2: .asciz "GAME OVER"
 str_press_key: .asciz "PRESS ANY KEY"
+str_best: .asciz "BEST:"
+str_new_best: .asciz "NEW BEST!"
+str_victory_help: .asciz "RETURN:NEXT LEVEL  ESC:LEVEL SELECT"
+str_victory_help_last: .asciz "ESC:LEVEL SELECT"
 
 ;; ---- Keyboard bindings table ----
 catdoku_bindings:

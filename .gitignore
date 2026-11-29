@@ -1,2 +1,4 @@
 build/
 __pycache__/
+# Claude Code local settings (per machine)
+.claude/
