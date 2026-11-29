@@ -75,16 +75,22 @@ LS_BEST_W = 56
 LS_BEST_H = 15
 
 ;; ---- Game screen ----
-TIME_BOX_X = 56                   ; inside of the TIME box of the background
+;; LIVES and TIME boxes, both drawn by the code: 50x15 each, 6 pixels apart,
+;; centred on the screen as a pair (27..76 and 83..132, middle 79.5).
+LIVES_BOX_X = 27
+LIVES_BOX_Y = 9
+LIVES_BOX_W = 50
+LIVES_BOX_H = 15
+LIVES_TEXT_X = 38                 ; "LIVES:1": 27 pixels, (50 - 27) / 2 into the box
+TIME_FRAME_X = 83                 ; the TIME box with its border
+TIME_FRAME_Y = 9
+TIME_FRAME_W = 50
+TIME_FRAME_H = 15
+TIME_BOX_X = 84                   ; its inside, cleared before the seconds
 TIME_BOX_Y = 10
 TIME_BOX_W = 48
 TIME_BOX_H = 13
 TIME_TEXT_Y = 14
-LIVES_BOX_X = 10                  ; LIVES box, left of TIME (same height: lines 9..23)
-LIVES_BOX_Y = 9
-LIVES_BOX_W = 40
-LIVES_BOX_H = 15
-LIVES_TEXT_X = 16                 ; "LIVES:1": 27 pixels centred in the box
 HINT_COST_SECONDS = 15            ; hint k of a game adds k * 15 s
 
 ;; ---- Help bar (backgrounds: x 6..153, text rows 186..191) ----
