@@ -456,6 +456,13 @@ _gu_render:
     ;; Background (frame, TIME box, help bar), then the dynamic parts
     ld a, #UI_BG_GAME
     call ui_show_background
+    ld b, #TIME_FRAME_X           ; the TIME box (not in the background)
+    ld c, #TIME_FRAME_Y
+    ld d, #TIME_FRAME_W
+    ld e, #TIME_FRAME_H
+    ld h, #PEN_ORANGE
+    ld l, #PEN_DARK_RED
+    call ui_box
     call _game_draw_time
     call _game_draw_lives
     ld iy, #str_game_hint

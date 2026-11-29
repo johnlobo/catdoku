@@ -517,9 +517,24 @@ class Emulator(unittest.TestCase):
             emu.run(50 * seconds)
             with self.subTest(seconds=self.byte(emu, "game_timer_seconds")):
                 screen = self.pens(emu)
-                columns = {x for y in range(14, 20) for x in range(56, 104) if screen[y][x] in (PEN_YELLOW, PEN_WHITE)}
+                x0, w = common_constant("TIME_FRAME_X"), common_constant("TIME_FRAME_W")
+                columns = {x for y in range(14, 20) for x in range(x0 + 1, x0 + w - 1) if screen[y][x] in (PEN_YELLOW, PEN_WHITE)}
                 self.assertTrue(columns, "the time is not drawn")
-                self.assertLessEqual(abs((min(columns) + max(columns)) - (55 + 104)), 1, sorted(columns))
+                self.assertLessEqual(abs((min(columns) + max(columns)) - (2 * x0 + w - 1)), 1, sorted(columns))
+
+    def test_the_lives_and_time_boxes_are_centred_as_a_pair(self):
+        emu = self.boot()
+        self.open_level(emu)
+        screen = self.pens(emu)
+        border = [x for x in range(160) if screen[16][x] == PEN_ORANGE]       # the two boxes' sides
+        self.assertEqual(len(border), 4, border)
+        self.assertEqual(border[0] + border[-1], 159, f"pair not centred: {border}")
+        lives, time = border[1] - border[0], border[3] - border[2]
+        self.assertEqual(lives, time, "both boxes have the same width")
+        for left, right in ((border[0], border[1]), (border[2], border[3])):
+            text = [x for x in range(left + 1, right) if screen[16][x] in (PEN_YELLOW, PEN_WHITE)]
+            self.assertTrue(text)
+            self.assertLessEqual(abs(left + right - text[0] - text[-1]), 2, f"text off-centre in {left}..{right}")
 
     def test_a_version_1_save_forgets_progress_and_keeps_auto_mark(self):
         emu = self.boot()

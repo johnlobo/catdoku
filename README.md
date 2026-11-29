@@ -28,7 +28,7 @@ Un segundo H lleva el selector a la casilla de la pista (la única libre, la X e
 
 ## Fin de partida
 - **Victoria**: con los n gatos colocados aparece "LEVEL COMPLETE!" con el tiempo y, debajo, "NEW BEST!" si es el primero o mejora el récord, o "BEST:n" con el récord que se mantiene. El nivel queda completado y, si el tiempo es mejor, se guarda en `CATDOKU.SAV`. RETURN juega el nivel siguiente (también al cruzar de dificultad; tras el último, vuelve a la selección) y ESC vuelve a la selección de nivel.
-- **Vida y gato equivocado**: cada partida empieza con 1 vida (indicador LIVES a la izquierda del tiempo). El primer gato en una casilla que no es de la solución gasta la vida: la casilla recibe una X y una ventana avisa ("NO CAT THERE", "0 LIVES LEFT"); el reloj se para hasta pulsar una tecla. El segundo termina la partida ("NO CAT THERE", "GAME OVER").
+- **Vida y gato equivocado**: cada partida empieza con 1 vida (cuadro LIVES; LIVES y TIME, del mismo ancho, van centrados como pareja en la parte superior). El primer gato en una casilla que no es de la solución gasta la vida: la casilla recibe una X y una ventana avisa ("NO CAT THERE", "0 LIVES LEFT"); el reloj se para hasta pulsar una tecla. El segundo termina la partida ("NO CAT THERE", "GAME OVER").
 - **Tiempo**: cada dificultad tiene su límite (Iniciación y Fácil 1000 s, Medio 1500, Difícil 2000, Experto 3000; `game_time_limits` en `game.s`). Al alcanzarlo la partida termina ("TIME UP"). El reloj muestra hasta 4 cifras.
 
 Cada nivel tiene una única solución que se obtiene por deducción, sin adivinar (ver `catdoku/doc/compendio-catdoku.md`).
@@ -47,7 +47,7 @@ Cada casilla mide 16x16 píxeles: 15x15 del color de su región y 1 de separaci�
 ## Gráficos
 Las pantallas siguen `docs/maqueta.png` (menú, selección de nivel y partida), que está dibujada a doble tamaño sobre la rejilla del CPC: cada pantalla son 156x196 píxeles de modo 0 y 13 colores del CPC. Las diferencias buscadas son ":" donde la maqueta escribe "=" y la región amarilla del tablero, que pasa a violeta (tinta 13) porque sobre amarillo no se distinguían la X, el cursor ni el parpadeo de la pista; el amarillo sigue en textos y cajas. Reglas, confirmación de NEW GAME, nivel completado, tiempo agotado, partida perdida y guardado usan el mismo marco, las mismas cajas y la misma franja de ayuda.
 
-- `assets/src/ui_menu.png`, `ui_levels.png`, `ui_game.png`, `ui_plain.png`: fondos de 160x200 sacados de la maqueta, sin lo que dibuja el código (cajas de opciones, dificultad, BEST, textos con ":", tablero). Se guardan como volcados de pantalla comprimidos con ZX7B (1,3 KB los cuatro) y se descomprimen directamente en la memoria de vídeo.
+- `assets/src/ui_menu.png`, `ui_levels.png`, `ui_game.png`, `ui_plain.png`: fondos de 160x200 sacados de la maqueta, sin lo que dibuja el código (cajas de opciones, dificultad, BEST, cuadros LIVES y TIME, textos con ":", tablero). Se guardan como volcados de pantalla comprimidos con ZX7B (1,3 KB los cuatro) y se descomprimen directamente en la memoria de vídeo.
 - `assets/src/font.png`: la fuente de la maqueta, 3x6 píxeles por carácter (ASCII 32..95). V, ":", "!" y "?" no salen en la maqueta y están dibujados en el mismo estilo.
 - `assets/src/sprites.png`: gato y X de 16x16.
 - `assets/palette.json`: la paleta, copiada también en `main.s` (colores hardware) y en `save.s` (colores firmware mientras AMSDOS escribe); una prueba comprueba que coinciden.
