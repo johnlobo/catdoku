@@ -59,8 +59,16 @@ current_level_id:: .db 0
 game_dirty:: .db 1
 seconds_dirty:: .db 0
 game_seconds_buf:: .ds 6
-game_time_str: .ascii "TIME:"     ; "TIME:" + up to 3 digits + NUL, drawn centred
-game_time_digits: .ds 4
+game_time_str: .ascii "TIME:"     ; "TIME:" + up to 4 digits + NUL, drawn centred
+game_time_digits:: .ds 5
+gds_thousand: .db 0               ; _game_format_number: a leading digit is out
+game_prev_best:: .dw 0             ; best time of the level before this win (0: none)
+game_new_best:: .db 0              ; 1 if this win beat it (or there was none)
+
+;; Time limit of each difficulty in seconds (Iniciacion .. Experto), index
+;; current_level_id / 40. The clock shows up to 4 digits.
+game_time_limits:
+    .dw 1000, 1000, 1500, 2000, 3000
 
 str_game_title:: .asciz "CATDOKU"
 str_game_time:: .asciz "TIME:"
@@ -89,34 +97,31 @@ game_update::
     ld (game_timer_start), hl
 
 _gu_timer_running:
-    ;; Update timer
+    ;; Whole seconds since game_timer_start go into game_timer_base, and the
+    ;; start moves on 50 frames for each: the frame difference stays under
+    ;; one second, so the 16-bit counter wrapping (every 1310 s) is harmless.
+    ;; (If the start lands on 0 the next frame restarts it: under 1 s lost,
+    ;; once every 65536 frames.)
     ld hl, (fwk_system_frame_count)
     ld de, (game_timer_start)
     or a
-    sbc hl, de
-    ;; HL = frames elapsed
-    ;; Divide by 50 for seconds
+    sbc hl, de                    ; HL = frames since the start
     ld de, #50
-    ;; Simple division (HL / 50)
-    ld bc, #0
-_gu_div_loop:
-    ld a, h
-    cp d
-    jr c, _gu_div_done
-    jr nz, _gu_div_sub
-    ld a, l
-    cp e
-    jr c, _gu_div_done
-_gu_div_sub:
+_gu_second:
     or a
     sbc hl, de
-    inc bc
-    jr _gu_div_loop
-_gu_div_done:
+    jr c, _gu_seconds_done
+    push hl
+    ld hl, (game_timer_start)
+    add hl, de
+    ld (game_timer_start), hl
     ld hl, (game_timer_base)
-    add hl, bc
-    ld b, h
-    ld c, l
+    inc hl
+    ld (game_timer_base), hl
+    pop hl
+    jr _gu_second
+_gu_seconds_done:
+    ld bc, (game_timer_base)
     ;; Mark dirty if seconds changed
     ld a, (game_timer_seconds)
     cp c
@@ -129,14 +134,27 @@ _gu_seconds_changed:
     ld (seconds_dirty), a
 _gu_seconds_same:
     ld (game_timer_seconds), bc
-    ;; Check 1000-second limit
-    ld a, b
-    cp #3
-    jr c, _gu_time_ok
-    jr nz, _gu_time_expired
-    ld a, c
-    cp #0xE8
-    jr c, _gu_time_ok
+    ;; Time limit of the difficulty (game_time_limits)
+    ld a, (current_level_id)
+    ld e, #0
+_gu_diff:
+    sub #CATDOKU_LEVELS_PER_DIFF
+    jr c, _gu_diff_done
+    inc e
+    jr _gu_diff
+_gu_diff_done:
+    ld d, #0
+    ld hl, #game_time_limits
+    add hl, de
+    add hl, de
+    ld e, (hl)
+    inc hl
+    ld d, (hl)                    ; DE = limit
+    ld h, b
+    ld l, c
+    or a
+    sbc hl, de
+    jr c, _gu_time_ok             ; seconds < limit
 _gu_time_expired:
     ld a, (current_level_id)      ; a resumed game ends here: forget it
     call save_forget_resume
@@ -354,6 +372,23 @@ _gu_check_win:
     ld (game_won), a
     ld a, #1
     ld (game_dirty), a
+    ;; Previous best, for the victory screen (before save_write keeps the best)
+    ld a, (current_level_id)
+    call save_get_time
+    ld (game_prev_best), hl
+    ld a, h
+    or l
+    ld a, #1
+    jr z, _gu_new_best            ; no best yet
+    ld de, (game_timer_seconds)
+    or a
+    sbc hl, de                    ; carry: best < this time
+    ld a, #0
+    jr c, _gu_new_best
+    jr z, _gu_new_best            ; same time: not a new best
+    inc a
+_gu_new_best:
+    ld (game_new_best), a
     ;; Save progress with level_id and time; a resumed game is finished
     ld a, (current_level_id)
     call save_drop_resume
@@ -1207,7 +1242,7 @@ _game_draw_time:
     call _game_format_number
     ld hl, #game_seconds_buf
     ld de, #game_time_digits
-    ld bc, #4
+    ld bc, #5
     ldir
     ld b, #TIME_BOX_X
     ld c, #TIME_BOX_Y
@@ -1247,7 +1282,7 @@ _gdt_len_done:
 
 ;; ----------------------------------------------------------------------------
 ;; game_draw_number_at
-;;   In: HL = 0..999, B = x, C = y (pixels), A = pen. Draws it in the UI font.
+;;   In: HL = 0..9999, B = x, C = y (pixels), A = pen. Draws it in the UI font.
 ;;   Modifies: AF, BC, DE, HL, IX, IY.
 ;; ----------------------------------------------------------------------------
 game_draw_number_at::
@@ -1259,11 +1294,30 @@ game_draw_number_at::
     ld iy, #game_seconds_buf
     jp ui_text
 
-;; In: HL = 0..999. Out: game_seconds_buf = its decimal digits, NUL ended.
+;; In: HL = 0..9999. Out: game_seconds_buf = its decimal digits, NUL ended.
 ;; Modifies: AF, BC, DE, HL, IX.
+game_format_number::
 _game_format_number:
-    ex de, hl
+    xor a
+    ld (gds_thousand), a
     ld ix, #game_seconds_buf
+    ld bc, #1000
+_gds_thousands:
+    or a
+    sbc hl, bc
+    jr c, _gds_thousands_done
+    inc a
+    jr _gds_thousands
+_gds_thousands_done:
+    add hl, bc                    ; HL = 0..999
+    or a
+    jr z, _gds_no_thousands
+    add a, #'0'
+    ld (ix), a
+    inc ix
+    ld (gds_thousand), a          ; the hundreds and tens must show now
+_gds_no_thousands:
+    ex de, hl
     ;; hundreds
     ld b, #0
 _gds_hundreds:
@@ -1298,19 +1352,24 @@ _gds_tens:
     inc c
     jr _gds_tens
 _gds_tens_done:
-    ;; store hundreds if >0
+    ;; hundreds if > 0 or after a thousands digit; tens if > 0 or after either
     ld a, b
     or a
+    jr nz, _gds_store_hundreds
+    ld a, (gds_thousand)
+    or a
     jr z, _gds_skip_hundreds
+_gds_store_hundreds:
+    ld a, b
     add a, #'0'
     ld (ix), a
     inc ix
+    ld (gds_thousand), a          ; leading digit written
 _gds_skip_hundreds:
-    ;; store tens if hundreds>0 or tens>0
-    ld a, b
+    ld a, c
     or a
     jr nz, _gds_store_tens
-    ld a, c
+    ld a, (gds_thousand)
     or a
     jr z, _gds_skip_tens
 _gds_store_tens:

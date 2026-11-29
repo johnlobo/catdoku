@@ -19,7 +19,7 @@
 .globl fwk_audio_init_music, fwk_audio_init_sfx, fwk_audio_start, fwk_audio_stop, fwk_audio_play_sfx
 .globl audio_songStart, audio_sfxSoundEffects
 .globl board_load_level, board_get_cell, board_set_cell, board_check_win, board_get_hint, board_get_mark
-.globl menu_update, level_select_update, rules_update, confirm_new_update, game_update, game_draw_number_at, menu_dirty, menu_title_box, menu_text_centred
+.globl menu_update, level_select_update, rules_update, confirm_new_update, game_update, game_draw_number_at, game_format_number, game_seconds_buf, game_prev_best, game_new_best, current_level_id, level_select_diff, level_select_item, menu_dirty, menu_title_box, menu_text_centred
 .globl str_game_time
 .globl str_game_victory
 .globl str_timeup
@@ -151,6 +151,9 @@ PEN_CYAN = 10
 PEN_RED = 11
 PEN_WHITE = 12
 PEN_VIOLET = 13                   ; region 1 (game.s, fc_region_pens)
+MV_TITLE_Y = 60                   ; victory screen: title box (21 lines)
+MV_TIME_Y = 96                    ; "TIME:n" centred
+MV_BEST_Y = 108                   ; "BEST:n" or "NEW BEST!"
 MENU_TITLE_BOX_H = 21             ; title box: 5 lines, 12 of double-height text, 4
 CURSOR_PEN = PEN_WHITE
 CURSOR_MARK_PEN = PEN_YELLOW            ; row and column marks outside the board
