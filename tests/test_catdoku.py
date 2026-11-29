@@ -43,7 +43,8 @@ STATE_MENU, STATE_LEVEL_SELECT, STATE_RULES, STATE_CONFIRM_NEW = 0, 1, 7, 8
 PEN_BLACK, PEN_YELLOW, PEN_DARK_RED, PEN_ORANGE, PEN_SEA_GREEN, PEN_WHITE = 0, 4, 6, 7, 9, 12
 MENU_CONTINUE, MENU_RULES, MENU_AUTO_MARK = 1, 2, 3
 SAVE_FLAG_AUTO_MARK = 0x80
-SAVE_RESUME, SAVE_ENTRIES = 8, 92                 # CATDOKU.SAV version 3 (save.s)
+SAVE_RESUME, SAVE_ENTRIES = 8, 94                 # CATDOKU.SAV version 4 (save.s)
+SAVE_RESUME_LIVES, SAVE_RESUME_HINTS = 84, 85     # inside the unfinished game
 
 
 def common_constant(name: str) -> int:
@@ -532,8 +533,8 @@ class Emulator(unittest.TestCase):
         self.assertEqual(emu.read("catdoku_save_buffer", 9)[7:], bytes((0x81, 3)))
         again = self.boot(self.export(emu))
         self.assertEqual(self.byte(again, "catdoku_save_count"), 0)
-        self.assertEqual(again.read("catdoku_save_buffer", 9)[7:], bytes((0x83, 0xFF)),
-                         "version 3 with AUTO MARK kept, no game, no level")
+        self.assertEqual(again.read("catdoku_save_buffer", 9)[7:], bytes((0x84, 0xFF)),
+                         "version 4 with AUTO MARK kept, no game, no level")
         self.assertEqual(again.read("catdoku_save_buffer", SAVE_ENTRIES + 1)[SAVE_ENTRIES], 0xFF)
 
     def test_a_version_2_save_keeps_its_levels(self):
@@ -547,8 +548,27 @@ class Emulator(unittest.TestCase):
         again = self.boot(self.export(emu))
         buffer = again.read("catdoku_save_buffer", SAVE_ENTRIES + 11)
         self.assertEqual(self.byte(again, "catdoku_save_count"), 2)
-        self.assertEqual((buffer[7], buffer[SAVE_RESUME]), (0x83, 0xFF), "version 3, AUTO MARK, no game")
+        self.assertEqual((buffer[7], buffer[SAVE_RESUME]), (0x84, 0xFF), "version 4, AUTO MARK, no game")
         self.assertEqual(bytes(buffer[SAVE_ENTRIES:]), bytes((3, 77, 0, 0, 0, 5, 1, 1, 0, 0, 0xFF)))
+
+    def test_a_version_3_save_keeps_its_levels_and_its_game_gets_a_life(self):
+        # Version 3: unfinished game of 84 bytes, entries at 92. They move to 94
+        # and the game gets 1 life and 0 hints.
+        emu = self.boot()
+        emu.write("catdoku_save_buffer + 7", 0x03)
+        for offset, value in enumerate((40, 0x2C, 0x01)):           # level 40, 300 s
+            emu.write(f"catdoku_save_buffer + {SAVE_RESUME + offset}", value)
+        for offset, value in enumerate((3, 77, 0, 0, 0, 0xFF)):
+            emu.write(f"catdoku_save_buffer + {92 + offset}", value)
+        emu.write("catdoku_save_count", 1)
+        self.toggle_auto_mark(emu)
+        again = self.boot(self.export(emu))
+        buffer = again.read("catdoku_save_buffer", SAVE_ENTRIES + 6)
+        self.assertEqual(self.byte(again, "catdoku_save_count"), 1)
+        self.assertEqual(buffer[7], 0x84, "version 4 with AUTO MARK")
+        self.assertEqual(bytes(buffer[SAVE_RESUME:SAVE_RESUME + 3]), bytes((40, 0x2C, 0x01)), "the game is kept")
+        self.assertEqual((buffer[SAVE_RESUME + SAVE_RESUME_LIVES], buffer[SAVE_RESUME + SAVE_RESUME_HINTS]), (1, 0))
+        self.assertEqual(bytes(buffer[SAVE_ENTRIES:]), bytes((3, 77, 0, 0, 0, 0xFF)))
 
     # -- unfinished game ------------------------------------------------------------
     def test_esc_keeps_the_game_and_continue_brings_it_back(self):
@@ -590,12 +610,88 @@ class Emulator(unittest.TestCase):
         self.tap(emu, "return", 150)                                    # CONTINUE
         n = self.byte(emu, "catdoku_n")
         cats = emu.read("catdoku_cats", 2 * n)
-        wrong = next(c for c in range(n) if all((0, c) != (cats[2 * i], cats[2 * i + 1]) for i in range(n)))
-        for _ in range(wrong):
-            self.tap(emu, "right")
-        self.tap(emu, "return", 200)                                    # a cat where there is none
+        self.wrong_cat(emu, 0)                                          # costs the life
+        self.tap(emu, "space", 60)                                      # closes the window
+        self.wrong_cat(emu, 1)                                          # game over
         self.assertEqual(self.byte(emu, "game_state"), 6)
         self.assertEqual(emu.read("catdoku_save_buffer", SAVE_RESUME + 1)[SAVE_RESUME], 0xFF)
+
+    # -- lives and the cost of hints --------------------------------------------------
+    def wrong_cat(self, emu, nth: int):
+        """Puts a cat on the nth cell of row 0 that has no cat in the solution."""
+        n = self.byte(emu, "catdoku_n")
+        cats = emu.read("catdoku_cats", 2 * n)
+        solution = {(cats[2 * i], cats[2 * i + 1]) for i in range(n)}
+        wrong = [c for c in range(n) if (0, c) not in solution][nth]
+        emu.write("cursor_row", 0)
+        emu.write("cursor_col", wrong)
+        self.tap(emu, "return", 60)
+        return wrong
+
+    def test_the_first_wrong_cat_costs_the_life_and_the_second_ends_the_game(self):
+        emu = self.boot()
+        self.open_level(emu)
+        self.assertEqual(self.byte(emu, "game_lives"), 1)
+        screen = self.pens(emu)
+        box = [screen[y][common_constant("LIVES_BOX_X"):common_constant("LIVES_BOX_X") + common_constant("LIVES_BOX_W")]
+               for y in range(14, 20)]
+        self.assertTrue(any(PEN_YELLOW in row for row in box) and any(PEN_WHITE in row for row in box),
+                        "LIVES: yellow, the number white")
+        col = self.wrong_cat(emu, 0)
+        self.assertEqual(self.byte(emu, "game_state"), common_constant("STATE_LIFE_LOST"))
+        self.assertEqual(self.byte(emu, "game_lives"), 0)
+        self.assertEqual(emu.read("catdoku_marks", col + 1)[col], 2, "the wrong cell gets an X, not a cat")
+        lives_box = [row[common_constant("LIVES_BOX_X"):common_constant("LIVES_BOX_X") + common_constant("LIVES_BOX_W")]
+                     for row in self.pens(emu)[14:20]]
+        self.assertNotEqual(lives_box, box, "the LIVES box shows 0 under the window")
+        window = self.pens(emu)[80 + 8]                                 # ML_BOX_Y + 6..: "NO CAT THERE"
+        self.assertIn(PEN_YELLOW, window)
+        seconds = self.word(emu, "game_timer_seconds")
+        emu.run(150)
+        self.assertEqual(self.byte(emu, "game_state"), common_constant("STATE_LIFE_LOST"), "waits for a key")
+        self.assertEqual(self.word(emu, "game_timer_seconds"), seconds, "the clock stops under the window")
+        self.tap(emu, "space", 60)
+        self.assertEqual(self.byte(emu, "game_state"), 2, "any key: back to the game")
+        self.assertLessEqual(self.word(emu, "game_timer_seconds"), seconds + 2,
+                             "the 3 s under the window do not count")
+        self.assertEqual(self.pens(emu)[80 + 8][common_constant("LIVES_BOX_X") + 40:120].count(PEN_YELLOW), 0,
+                         "the window is gone (board redrawn)")
+        self.wrong_cat(emu, 1)
+        self.assertEqual(self.byte(emu, "game_state"), 6, "the second wrong cat: GAME OVER")
+
+    def test_each_hint_adds_15_seconds_times_its_number(self):
+        emu = self.boot()
+        self.open_level(emu)
+        before = self.word(emu, "game_timer_base")
+        added = []
+        for k in (1, 2, 3):
+            self.write_word(emu, "game_timer_start", self.word(emu, "fwk_system_frame_count") or 1)
+            base = self.word(emu, "game_timer_base")              # no whole second passes in the tap
+            self.tap(emu, "h", 4)
+            added.append(self.word(emu, "game_timer_base") - base)
+            self.tap(emu, "right", 12)                                  # ends the hint
+        self.assertEqual(added, [15, 30, 45])
+        self.assertEqual(self.byte(emu, "game_hints_used"), 3)
+        self.assertGreaterEqual(self.word(emu, "game_timer_seconds"), before + 90)
+
+    def test_esc_keeps_the_lives_and_the_hints_used(self):
+        emu = self.boot()
+        self.open_level(emu)
+        self.wrong_cat(emu, 0)
+        self.tap(emu, "space", 60)
+        self.tap(emu, "h", 4)
+        self.tap(emu, "right", 12)
+        self.tap(emu, "esc", 200)                                       # writes CATDOKU.SAV
+        again = self.boot(self.export(emu))
+        block = again.read("catdoku_save_buffer", SAVE_RESUME + 86)[SAVE_RESUME:]
+        self.assertEqual((block[SAVE_RESUME_LIVES], block[SAVE_RESUME_HINTS]), (0, 1))
+        self.tap(again, "down")
+        self.tap(again, "return", 150)                                  # CONTINUE
+        self.assertEqual((self.byte(again, "game_lives"), self.byte(again, "game_hints_used")), (0, 1))
+        self.write_word(again, "game_timer_start", self.word(again, "fwk_system_frame_count") or 1)
+        base = self.word(again, "game_timer_base")
+        self.tap(again, "h", 4)
+        self.assertEqual(self.word(again, "game_timer_base") - base, 30, "the next hint is the second")
 
     # -- hints ----------------------------------------------------------------------
     def board(self, emu):
@@ -608,6 +704,8 @@ class Emulator(unittest.TestCase):
         for i, m in enumerate(marks):
             emu.write(f"catdoku_marks + {i}", m)
         emu.write("hint_active", 0)
+        emu.write("game_hints_used", 0)                                 # hint costs: their own test
+        self.write_word(emu, "game_timer_base", 0)
         emu.run(2)
         emu.write("hint_kind", 0xEE)
         self.tap(emu, "h", 0)

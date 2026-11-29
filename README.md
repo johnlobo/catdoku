@@ -14,7 +14,7 @@ El objetivo: colocar n gatos, uno por región, fila y columna, sin que dos se to
 - **ESC**: volver a la selección de nivel. La partida se guarda en `CATDOKU.SAV` y CONTINUE la retoma.
 
 ## Pistas
-H no da la solución: hace parpadear las casillas en las que hay algo que ver y lo explica en la franja de ayuda. Busca, por orden:
+H no da la solución: hace parpadear las casillas en las que hay algo que ver y lo explica en la franja de ayuda. Cada pista cuesta tiempo: la pista k de la partida suma 15·k segundos al reloj (15, 30, 45...; `HINT_COST_SECONDS`). El segundo H de una misma pista no cuenta como otra. Busca, por orden:
 
 | Pista | Texto | Parpadea |
 |---|---|---|
@@ -28,7 +28,7 @@ Un segundo H lleva el selector a la casilla de la pista (la única libre, la X e
 
 ## Fin de partida
 - **Victoria**: con los n gatos colocados aparece "LEVEL COMPLETE!" con el tiempo y, debajo, "NEW BEST!" si es el primero o mejora el récord, o "BEST:n" con el récord que se mantiene. El nivel queda completado y, si el tiempo es mejor, se guarda en `CATDOKU.SAV`. RETURN juega el nivel siguiente (también al cruzar de dificultad; tras el último, vuelve a la selección) y ESC vuelve a la selección de nivel.
-- **Gato equivocado**: un gato en una casilla que no es de la solución termina la partida ("NO CAT THERE", "GAME OVER").
+- **Vida y gato equivocado**: cada partida empieza con 1 vida (indicador LIVES a la izquierda del tiempo). El primer gato en una casilla que no es de la solución gasta la vida: la casilla recibe una X y una ventana avisa ("NO CAT THERE", "0 LIVES LEFT"); el reloj se para hasta pulsar una tecla. El segundo termina la partida ("NO CAT THERE", "GAME OVER").
 - **Tiempo**: cada dificultad tiene su límite (Iniciación y Fácil 1000 s, Medio 1500, Difícil 2000, Experto 3000; `game_time_limits` en `game.s`). Al alcanzarlo la partida termina ("TIME UP"). El reloj muestra hasta 4 cifras.
 
 Cada nivel tiene una única solución que se obtiene por deducción, sin adivinar (ver `catdoku/doc/compendio-catdoku.md`).
@@ -79,7 +79,7 @@ glasnost test      # integridad del proyecto y compilación
 ```
 
 ## Pruebas
-`tests/test_catdoku.py` contiene comprobaciones en el host (tabla de niveles, constantes, las tres copias de la paleta, `generated/catdoku_ui.s` al día) y partidas automáticas en BluePixel headless: menú y selección de nivel iguales píxel a píxel a la maqueta (salvo los ":"), la huella que sigue a la selección, niveles completados en verde solo en su dificultad, pistas iguales al modelo, segundo H, ESC y CONTINUE con la partida guardada, olvidarla al perder, la migración de la versión 2, AUTO MARK, guardado tras reiniciar, reglas, repetición de cursor, centrado de los cinco tamaños y del tiempo, NEW GAME/CONTINUE, la migración de un `CATDOKU.SAV` de versión 1, el reloj (4 cifras, sin desbordar el contador de frames de 16 bits), el límite de tiempo de cada dificultad, la pantalla de victoria (NEW BEST!/BEST:n, RETURN al nivel siguiente, ESC a la selección), el selector (sombra y marcas) y los títulos a doble altura.
+`tests/test_catdoku.py` contiene comprobaciones en el host (tabla de niveles, constantes, las tres copias de la paleta, `generated/catdoku_ui.s` al día) y partidas automáticas en BluePixel headless: menú y selección de nivel iguales píxel a píxel a la maqueta (salvo los ":"), la huella que sigue a la selección, niveles completados en verde solo en su dificultad, pistas iguales al modelo, segundo H, ESC y CONTINUE con la partida guardada, olvidarla al perder, la migración de la versión 2, AUTO MARK, guardado tras reiniciar, reglas, repetición de cursor, centrado de los cinco tamaños y del tiempo, NEW GAME/CONTINUE, la migración de un `CATDOKU.SAV` de versión 1, el reloj (4 cifras, sin desbordar el contador de frames de 16 bits), el límite de tiempo de cada dificultad, la pantalla de victoria (NEW BEST!/BEST:n, RETURN al nivel siguiente, ESC a la selección), el selector (sombra y marcas) y los títulos a doble altura, la vida (ventana, X, reloj parado, segundo fallo), el coste de las pistas (15, 30, 45), las vidas y pistas de la partida guardada y la migración de la versión 3.
 
 ```sh
 python3 -m unittest discover -s tests -v
@@ -89,7 +89,7 @@ Las pruebas con emulador se saltan si no encuentran BluePixel. Por defecto lo bu
 
 ## Niveles
 200 niveles pregenerados: 40 por dificultad (Iniciación 5x5, Fácil 6x6, Medio 7x7, Difícil 8x8, Experto 9x9).
-El progreso se guarda en `CATDOKU.SAV` en el DSK (versión 3: cabecera, partida guardada de 84 bytes y un registro de 5 bytes por nivel completado). Un fichero de la versión 2 conserva sus niveles completados al cargarse. Uno de la versión 1 (los niveles anteriores a esta curva) pierde los niveles completados y los tiempos, porque se refieren a otros tableros, y conserva AUTO MARK.
+El progreso se guarda en `CATDOKU.SAV` en el DSK (versión 4: cabecera, partida guardada de 86 bytes con sus vidas y pistas usadas, y un registro de 5 bytes por nivel completado). Un fichero de la versión 3 conserva sus niveles y su partida guardada, que recibe 1 vida y 0 pistas; uno de la versión 2 conserva sus niveles completados. Uno de la versión 1 (los niveles anteriores a esta curva) pierde los niveles completados y los tiempos, porque se refieren a otros tableros, y conserva AUTO MARK.
 
 Técnica más difícil que necesita cada nivel (T1 casillas forzadas, T2 y T3 palomar con una o con dos o tres unidades, T4 probar y descartar):
 

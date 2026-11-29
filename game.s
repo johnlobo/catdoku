@@ -62,6 +62,8 @@ game_seconds_buf:: .ds 6
 game_time_str: .ascii "TIME:"     ; "TIME:" + up to 4 digits + NUL, drawn centred
 game_time_digits:: .ds 5
 gds_thousand: .db 0               ; _game_format_number: a leading digit is out
+game_lives:: .db 1                 ; lives left: a wrong cat with 0 ends the game
+game_hints_used:: .db 0            ; hints asked in this game (hint k costs 15*k s)
 game_prev_best:: .dw 0             ; best time of the level before this win (0: none)
 game_new_best:: .db 0              ; 1 if this win beat it (or there was none)
 
@@ -75,6 +77,7 @@ str_game_time:: .asciz "TIME:"
 str_game_hint:: .asciz "RETURN:CAT SPACE:MARK H:HINT ESC:BACK"
 str_game_victory:: .asciz "LEVEL COMPLETE!"
 str_timeup:: .asciz "TIME UP"
+str_game_lives:: .asciz "LIVES:"
 
 ;; ---- Code area ----
 .area _CODE
@@ -252,7 +255,34 @@ _gu_cat:
     call _game_redraw_cursor_cell
     pop af
     jr z, _gu_cat_ok
-    ;; Not a solution cell: the game is lost
+    ;; Not a solution cell. With a life left it costs the life: the cell
+    ;; gets an X (no cat there) and a window says so; else the game is lost.
+    ld a, (game_lives)
+    or a
+    jr z, _gu_cat_lost
+    xor a
+    ld (game_lives), a
+    call _game_draw_lives          ; the box shows 0 under the window
+    ld a, (cursor_row)
+    ld b, a
+    ld a, (cursor_col)
+    ld c, a
+    ld d, #CELL_MARK
+    call board_set_cell
+    call _game_redraw_cursor_cell
+    ld a, #SFX_ERROR
+    ld b, #5
+    ld c, #2
+    call fwk_audio_play_sfx
+    xor a
+    ld (game_timer_start), a      ; the clock stops while the window is up
+    ld (game_timer_start + 1), a
+    ld a, #STATE_LIFE_LOST
+    ld (game_state), a
+    ld a, #1
+    ld (game_dirty), a            ; main_life_lost draws its window once
+    ret
+_gu_cat_lost:
     ld a, (current_level_id)
     call save_forget_resume
     ld a, #SFX_ERROR
@@ -334,6 +364,16 @@ _gu_hint_new:
     ld a, (hint_kind)
     or a
     jr z, _gu_back
+    ;; Hint k of this game adds 15*k seconds to the clock
+    ld hl, #game_hints_used
+    inc (hl)
+    ld b, (hl)
+    ld hl, (game_timer_base)
+    ld de, #HINT_COST_SECONDS
+_gu_hint_cost:
+    add hl, de
+    djnz _gu_hint_cost
+    ld (game_timer_base), hl
     ld a, #1
     ld (hint_active), a
     ld (hint_timer), a            ; first phase on the next frame
@@ -417,6 +457,7 @@ _gu_render:
     ld a, #UI_BG_GAME
     call ui_show_background
     call _game_draw_time
+    call _game_draw_lives
     ld iy, #str_game_hint
     call ui_help
     call _game_draw_frame
@@ -1279,6 +1320,31 @@ _gdt_len_done:
     ld iy, #game_time_digits
     ld a, #PEN_WHITE
     jp ui_text
+
+;; ----------------------------------------------------------------------------
+;; _game_draw_lives
+;;   The LIVES box left of the TIME box: "LIVES:" yellow, the lives white.
+;;   Modifies: AF, BC, DE, HL, IX, IY.
+;; ----------------------------------------------------------------------------
+_game_draw_lives:
+    ld b, #LIVES_BOX_X
+    ld c, #LIVES_BOX_Y
+    ld d, #LIVES_BOX_W
+    ld e, #LIVES_BOX_H
+    ld h, #PEN_ORANGE
+    ld l, #PEN_DARK_RED
+    call ui_box
+    ld b, #LIVES_TEXT_X
+    ld c, #TIME_TEXT_Y
+    ld iy, #str_game_lives
+    ld a, #PEN_YELLOW
+    call ui_text                  ; B = x after "LIVES:"
+    ld a, (game_lives)
+    ld l, a
+    ld h, #0
+    ld c, #TIME_TEXT_Y
+    ld a, #PEN_WHITE
+    jp game_draw_number_at
 
 ;; ----------------------------------------------------------------------------
 ;; game_draw_number_at
