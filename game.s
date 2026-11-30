@@ -67,10 +67,10 @@ game_hints_used:: .db 0            ; hints asked in this game (hint k costs 15*k
 game_prev_best:: .dw 0             ; best time of the level before this win (0: none)
 game_new_best:: .db 0              ; 1 if this win beat it (or there was none)
 
-;; Time limit of each difficulty in seconds (Iniciacion .. Experto), index
+;; Time limit of each difficulty in seconds (EASY .. EXPERT), index
 ;; current_level_id / 40. The clock shows up to 4 digits.
 game_time_limits:
-    .dw 1000, 1000, 1500, 2000, 3000
+    .dw 1000, 1500, 2000, 3000
 
 str_game_title:: .asciz "CATDOKU"
 str_game_time:: .asciz "TIME:"

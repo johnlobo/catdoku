@@ -48,14 +48,8 @@ _main::
     ld hl, #catdoku_bindings
     call fwk_input_set_bindings
 
-    ;; Initialize audio
-    ;; Music: use AKG song from examples/audio
-    ld hl, #audio_songStart
-    ld a, #0
-    call fwk_audio_init_music
-    ld hl, #audio_sfxSoundEffects
-    call fwk_audio_init_sfx
-    call fwk_audio_start
+    ;; Audio: the song, or the silence when MUSIC is off (music.s)
+    call music_init
 
     ;; Set initial state to MENU
     xor a
@@ -71,6 +65,7 @@ _main::
 main_loop:
     call fwk_system_wait_frame
     call fwk_input_update
+    call music_check_key          ; M: music on/off, on every screen
 
     ld a, (game_state)
     cp #STATE_MENU

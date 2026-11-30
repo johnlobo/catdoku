@@ -14,6 +14,7 @@ Locations (environment variables, all optional):
 from __future__ import annotations
 
 import base64
+import struct
 import random
 import json
 import os
@@ -36,7 +37,7 @@ NOI = PROJECT / "build" / "obj" / "catdoku.noi"
 
 # Keyboard matrix (row, mask with the key's bit at 0), as the BluePixel adapter expects.
 KEYS = {"up": (0, 0xFE), "right": (0, 0xFD), "down": (0, 0xFB), "left": (1, 0xFE),
-        "return": (2, 0xFB), "space": (5, 0x7F), "esc": (8, 0xFB), "h": (5, 0xEF)}
+        "return": (2, 0xFB), "space": (5, 0x7F), "esc": (8, 0xFB), "h": (5, 0xEF), "m": (4, 0xBF)}
 
 STATE_MENU, STATE_LEVEL_SELECT, STATE_RULES, STATE_CONFIRM_NEW = 0, 1, 7, 8
 # Pens of assets/palette.json (PEN_* in common.inc)
@@ -63,11 +64,11 @@ class HostChecks(unittest.TestCase):
     def test_level_table_is_consistent(self):
         text = (PROJECT / "generated" / "catdoku_levels.s").read_text()
         entries = [tuple(map(int, m)) for m in re.findall(r"^\s+\.dw (\d+), (\d+), (\d+)$", text, re.M)]
-        self.assertEqual(len(entries), 200)
+        self.assertEqual(len(entries), 160)
         offset = 0
         for index, (start, packed, unpacked) in enumerate(entries):
             self.assertEqual(start, offset, f"level {index} does not follow the previous one")
-            n = 5 + index // 40
+            n = (5, 6)[index // 20] if index < 40 else 6 + index // 40   # EASY: 20 5x5, 20 6x6
             self.assertEqual(unpacked, 6 + n * n + 2 * n, f"level {index}: header + grid + cats")
             offset += packed
         packed_bytes = sum(len(re.findall(r"0x[0-9A-F]{2}", line))
@@ -136,10 +137,14 @@ class Emulator(unittest.TestCase):
     def byte(emu, symbol: str) -> int:
         return emu.read(symbol)[0]
 
-    def open_level(self, emu, difficulty: int = 0):
+    def open_level(self, emu, difficulty: int = 0, item: int = 0):
         self.tap(emu, "return", 30)        # NEW GAME (no progress: no question)
         for _ in range(difficulty):
             self.tap(emu, "space", 40)
+        for _ in range(item // 8):         # the levels are an 8x5 grid
+            self.tap(emu, "down", 12)
+        for _ in range(item % 8):
+            self.tap(emu, "right", 12)
         self.tap(emu, "return", 150)
         self.assertEqual(self.byte(emu, "game_state"), 2)
 
@@ -185,7 +190,9 @@ class Emulator(unittest.TestCase):
         return path
 
     def toggle_auto_mark(self, emu):
-        for _ in range(3):
+        for _ in range(4):                 # down to AUTO MARK (CONTINUE may be skipped)
+            if self.byte(emu, "menu_selection") == MENU_AUTO_MARK:
+                break
             self.tap(emu, "down")
         self.assertEqual(self.byte(emu, "menu_selection"), MENU_AUTO_MARK)
         self.tap(emu, "return", 200)       # flips it and writes CATDOKU.SAV
@@ -269,7 +276,7 @@ class Emulator(unittest.TestCase):
 
     def test_cell_ticks_are_grey(self):
         emu = self.boot()
-        self.open_level(emu, 4)            # 9x9: all nine regions
+        self.open_level(emu, 3)            # 9x9: all nine regions
         n, bx, by = self.byte(emu, "catdoku_n"), self.byte(emu, "board_x"), self.byte(emu, "board_y")
         grey, blue = common_constant("PEN_GREY"), common_constant("PEN_DARK_BLUE")
         screen = self.pens(emu)
@@ -288,7 +295,7 @@ class Emulator(unittest.TestCase):
 
     def test_yellow_marks_show_the_cursor_row_and_column(self):
         yellow, black = common_constant("PEN_YELLOW"), common_constant("PEN_BLACK")
-        for difficulty in (0, 4):          # 5x5 and 9x9, the tightest margin
+        for difficulty in (0, 3):          # 5x5 and 9x9, the tightest margin
             emu = self.boot()
             self.open_level(emu, difficulty)
             n, bx, by = self.byte(emu, "catdoku_n"), self.byte(emu, "board_x"), self.byte(emu, "board_y")
@@ -349,7 +356,7 @@ class Emulator(unittest.TestCase):
 
     def test_the_clock_keeps_under_a_second_of_frames_and_shows_four_digits(self):
         emu = self.boot()
-        self.open_level(emu, 4)
+        self.open_level(emu, 3)
         self.write_word(emu, "game_timer_base", 1004)
         emu.run(200)                       # 4 more seconds
         seconds = self.word(emu, "game_timer_seconds")
@@ -359,8 +366,8 @@ class Emulator(unittest.TestCase):
         self.assertEqual(emu.read("game_time_digits", 5), f"{seconds}".encode() + b"\0", "TIME shows 4 digits")
 
     def test_each_difficulty_has_its_time_limit(self):
-        limits = (1000, 1000, 1500, 2000, 3000)
-        for difficulty in (0, 2, 4):
+        limits = (1000, 1500, 2000, 3000)                             # EASY .. EXPERT
+        for difficulty in (0, 1, 3):
             limit = limits[difficulty]
             emu = self.boot()
             self.open_level(emu, difficulty)
@@ -422,11 +429,14 @@ class Emulator(unittest.TestCase):
 
     def test_menu_and_level_select_match_the_design(self):
         # Pixel for pixel, except ":" where the design writes "=" (kept on purpose).
+        # The menu boxes moved (five items since MUSIC): the menu is compared
+        # outside them, and test_the_menu_has_five_items checks them.
         emu = self.boot()
-        self.assertEqual(self.differences(self.pens(emu), self.design(0)),
-                         sorted([(90, 173), (92, 173), (90, 175), (92, 175)]))   # AUTO MARK:OFF
+        boxes = {(x, y) for x in range(common_constant("MENU_BOX_X"), common_constant("MENU_BOX_X") + common_constant("MENU_BOX_W"))
+                 for y in range(common_constant("MENU_ITEM_Y"), 192)}
+        self.assertEqual([d for d in self.differences(self.pens(emu), self.design(0)) if d not in boxes], [])
         self.tap(emu, "return", 60)
-        for _ in range(4):
+        for _ in range(3):
             self.tap(emu, "space", 30)                                     # EXPERT, as the design
         colons = [(76, 163), (78, 163), (76, 165), (78, 165)]                # BEST:
         colons += [(x, y) for x in (30, 32, 74, 76, 134, 136) for y in (188, 190)]   # help bar
@@ -436,8 +446,8 @@ class Emulator(unittest.TestCase):
         emu = self.boot()
         paw = [(41, 120), (43, 120), (40, 121), (42, 121), (44, 121), (42, 122)]
         def item(screen, n):
-            y = 116 + 17 * n
-            return screen[y + 1][40], [screen[py + 17 * n][px] for px, py in paw]
+            y = 116 + 15 * n
+            return screen[y + 1][40], [screen[py + 15 * n][px] for px, py in paw]
         screen = self.pens(emu)
         self.assertEqual(item(screen, 0), (PEN_YELLOW, [PEN_DARK_RED] * 6))
         self.tap(emu, "down")                                               # CONTINUE is disabled: RULES
@@ -447,7 +457,7 @@ class Emulator(unittest.TestCase):
 
     def test_completed_levels_are_green_in_their_difficulty_only(self):
         emu = self.boot()
-        for offset, value in enumerate((1, 77, 0, 0, 0)):                   # level id 1: BEGINNER 02
+        for offset, value in enumerate((1, 77, 0, 0, 0)):                   # level id 1: EASY 02
             emu.write(f"catdoku_save_buffer + {SAVE_ENTRIES + offset}", value)
         emu.write("catdoku_save_count", 1)
         emu.write("menu_dirty", 1)
@@ -469,11 +479,12 @@ class Emulator(unittest.TestCase):
     def test_every_board_size_is_centred(self):
         # The orange frame around the board: centred horizontally, and vertically
         # on line 101.5 (n = 9 sits where the design puts it, frame at 6..153, 28..175).
-        for difficulty in range(5):
-            n = 5 + difficulty
+        # EASY 01 is 5x5 and EASY 21 is 6x6; then MEDIUM, HARD and EXPERT.
+        for difficulty, item, n in ((0, 0, 5), (0, 20, 6), (1, 0, 7), (2, 0, 8), (3, 0, 9)):
             with self.subTest(n=n):
                 emu = self.boot()
-                self.open_level(emu, difficulty)
+                self.open_level(emu, difficulty, item)
+                self.assertEqual(self.byte(emu, "catdoku_n"), n)
                 screen = self.pens(emu)
                 points = [(x, y) for y in range(25, 182) for x in range(4, 156) if screen[y][x] == PEN_ORANGE]
                 left, right = min(x for x, _ in points), max(x for x, _ in points)
@@ -548,42 +559,67 @@ class Emulator(unittest.TestCase):
         self.assertEqual(emu.read("catdoku_save_buffer", 9)[7:], bytes((0x81, 3)))
         again = self.boot(self.export(emu))
         self.assertEqual(self.byte(again, "catdoku_save_count"), 0)
-        self.assertEqual(again.read("catdoku_save_buffer", 9)[7:], bytes((0x84, 0xFF)),
-                         "version 4 with AUTO MARK kept, no game, no level")
+        self.assertEqual(again.read("catdoku_save_buffer", 9)[7:], bytes((0x85, 0xFF)),
+                         "version 5 with AUTO MARK kept, no game, no level")
         self.assertEqual(again.read("catdoku_save_buffer", SAVE_ENTRIES + 1)[SAVE_ENTRIES], 0xFF)
 
     def test_a_version_2_save_keeps_its_levels(self):
-        # Version 2 has the same levels: its entries move after the new block.
+        # Version 2 has the same boards: its entries move after the new block and
+        # are renumbered to 160 levels (2 -> 1, 85 -> 45; 3 left the game).
         emu = self.boot()
         emu.write("catdoku_save_buffer + 7", 0x02)
-        for offset, value in enumerate((3, 77, 0, 0, 0, 5, 1, 1, 0, 0, 0xFF)):
+        for offset, value in enumerate((2, 77, 0, 0, 0, 3, 9, 0, 0, 0, 85, 1, 1, 0, 0, 0xFF)):
             emu.write(f"catdoku_save_buffer + {8 + offset}", value)
-        emu.write("catdoku_save_count", 2)
+        emu.write("catdoku_save_count", 3)
         self.toggle_auto_mark(emu)
         again = self.boot(self.export(emu))
-        buffer = again.read("catdoku_save_buffer", SAVE_ENTRIES + 11)
+        buffer = again.read("catdoku_save_buffer", SAVE_ENTRIES + 16)
         self.assertEqual(self.byte(again, "catdoku_save_count"), 2)
-        self.assertEqual((buffer[7], buffer[SAVE_RESUME]), (0x84, 0xFF), "version 4, AUTO MARK, no game")
-        self.assertEqual(bytes(buffer[SAVE_ENTRIES:]), bytes((3, 77, 0, 0, 0, 5, 1, 1, 0, 0, 0xFF)))
+        self.assertEqual((buffer[7], buffer[SAVE_RESUME]), (0x85, 0xFF), "version 5, AUTO MARK, no game")
+        self.assertEqual(bytes(buffer[SAVE_ENTRIES:]), bytes((1, 77, 0, 0, 0, 45, 1, 1, 0, 0) + (0xFF,) * 6))
 
     def test_a_version_3_save_keeps_its_levels_and_its_game_gets_a_life(self):
         # Version 3: unfinished game of 84 bytes, entries at 92. They move to 94
         # and the game gets 1 life and 0 hints.
         emu = self.boot()
         emu.write("catdoku_save_buffer + 7", 0x03)
-        for offset, value in enumerate((40, 0x2C, 0x01)):           # level 40, 300 s
+        for offset, value in enumerate((40, 0x2C, 0x01)):           # level 40 (old EASY 01), 300 s
             emu.write(f"catdoku_save_buffer + {SAVE_RESUME + offset}", value)
-        for offset, value in enumerate((3, 77, 0, 0, 0, 0xFF)):
+        for offset, value in enumerate((3, 77, 0, 0, 0, 120, 9, 0, 0, 0, 0xFF)):
             emu.write(f"catdoku_save_buffer + {92 + offset}", value)
-        emu.write("catdoku_save_count", 1)
+        emu.write("catdoku_save_count", 2)
         self.toggle_auto_mark(emu)
         again = self.boot(self.export(emu))
         buffer = again.read("catdoku_save_buffer", SAVE_ENTRIES + 6)
         self.assertEqual(self.byte(again, "catdoku_save_count"), 1)
-        self.assertEqual(buffer[7], 0x84, "version 4 with AUTO MARK")
-        self.assertEqual(bytes(buffer[SAVE_RESUME:SAVE_RESUME + 3]), bytes((40, 0x2C, 0x01)), "the game is kept")
+        self.assertEqual(buffer[7], 0x85, "version 5 with AUTO MARK")
+        self.assertEqual(bytes(buffer[SAVE_RESUME:SAVE_RESUME + 3]), bytes((20, 0x2C, 0x01)), "the game is kept: 40 -> 20")
         self.assertEqual((buffer[SAVE_RESUME + SAVE_RESUME_LIVES], buffer[SAVE_RESUME + SAVE_RESUME_HINTS]), (1, 0))
-        self.assertEqual(bytes(buffer[SAVE_ENTRIES:]), bytes((3, 77, 0, 0, 0, 0xFF)))
+        self.assertEqual(bytes(buffer[SAVE_ENTRIES:]), bytes((80, 9, 0, 0, 0, 0xFF)), "3 left the game, 120 -> 80")
+
+    def test_a_version_4_save_is_renumbered_to_160_levels(self):
+        # Every old id: EASY keeps the even levels of BEGINNER (0..38 -> 0..19) and
+        # EASY (40..78 -> 20..39); 80..199 -> 40..159. A game on a level that left
+        # the game is forgotten.
+        emu = self.boot()
+        emu.write("catdoku_save_buffer + 7", 0x04)
+        for offset, value in enumerate((79, 0x10, 0x00)):           # unfinished game on old 79: gone
+            emu.write(f"catdoku_save_buffer + {SAVE_RESUME + offset}", value)
+        old = [0, 1, 38, 39, 40, 41, 78, 79, 80, 199]
+        for k, level in enumerate(old):
+            for offset, value in enumerate((level, k + 1, 0, 0, 0)):
+                emu.write(f"catdoku_save_buffer + {SAVE_ENTRIES + 5 * k + offset}", value)
+        emu.write(f"catdoku_save_buffer + {SAVE_ENTRIES + 5 * len(old)}", 0xFF)
+        emu.write("catdoku_save_count", len(old))
+        self.toggle_auto_mark(emu)
+        again = self.boot(self.export(emu))
+        buffer = again.read("catdoku_save_buffer", SAVE_ENTRIES + 5 * len(old) + 1)
+        self.assertEqual((buffer[7], buffer[SAVE_RESUME]), (0x85, 0xFF))
+        kept = [(0, 1), (19, 3), (20, 5), (39, 7), (40, 9), (159, 10)]
+        expected = b"".join(bytes((level, time, 0, 0, 0)) for level, time in kept)
+        self.assertEqual(bytes(buffer[SAVE_ENTRIES:SAVE_ENTRIES + len(expected)]), expected)
+        self.assertEqual(set(buffer[SAVE_ENTRIES + len(expected):]), {0xFF}, "the space left is 0xFF")
+        self.assertEqual(self.byte(again, "catdoku_save_count"), len(kept))
 
     # -- unfinished game ------------------------------------------------------------
     def test_esc_keeps_the_game_and_continue_brings_it_back(self):
@@ -606,7 +642,7 @@ class Emulator(unittest.TestCase):
         self.assertEqual(self.byte(emu, "game_state"), STATE_LEVEL_SELECT)
         again = self.boot(self.export(emu))
         block = again.read("catdoku_save_buffer", SAVE_RESUME + 3)[SAVE_RESUME:]
-        self.assertEqual((block[0], block[1] | block[2] << 8), (40, seconds), "level 40 (EASY 01) and its time")
+        self.assertEqual((block[0], block[1] | block[2] << 8), (40, seconds), "level 40 (MEDIUM 01) and its time")
         self.tap(again, "down")
         self.assertEqual(self.byte(again, "menu_selection"), MENU_CONTINUE, "CONTINUE is enabled")
         self.tap(again, "return", 150)
@@ -630,6 +666,82 @@ class Emulator(unittest.TestCase):
         self.wrong_cat(emu, 1)                                          # game over
         self.assertEqual(self.byte(emu, "game_state"), 6)
         self.assertEqual(emu.read("catdoku_save_buffer", SAVE_RESUME + 1)[SAVE_RESUME], 0xFF)
+
+    # -- music --------------------------------------------------------------------------
+    @staticmethod
+    def loudness(emu, frames: int = 50, press: str | None = None) -> float:
+        """Peak-to-peak of the sound of the next frames (BluePixel audio.read),
+        pressing a key at their start when asked."""
+        while emu.call("audio.read")["frames"]:
+            pass
+        if press:
+            emu.key(*KEYS[press], True)
+            emu.run(4)
+            emu.key(*KEYS[press], False)
+        emu.run(frames)
+        samples = []
+        while True:
+            chunk = emu.call("audio.read", {"frames": 8192})
+            if not chunk["frames"]:
+                break
+            pcm = base64.b64decode(chunk["data_base64"])
+            samples += struct.unpack(f"<{len(pcm) // 4}f", pcm)
+        return max(samples) - min(samples)
+
+    def test_the_m_key_stops_the_music_and_the_effects_still_sound(self):
+        emu = self.boot()
+        self.assertGreater(self.loudness(emu), 0.05, "music at the menu")
+        self.tap(emu, "m", 4)
+        self.assertEqual(self.byte(emu, "catdoku_save_buffer + 7") & 0x40, 0x40, "MUSIC OFF in the save buffer")
+        emu.run(30)
+        self.assertLess(self.loudness(emu), 0.01, "silence with the music off")
+        self.tap(emu, "m", 30)
+        self.assertGreater(self.loudness(emu), 0.05, "M again: music back")
+        # In a game: M stops it too, and an effect (the wrong cat, SFX_ERROR) sounds
+        self.open_level(emu)
+        self.tap(emu, "m", 30)
+        self.assertLess(self.loudness(emu), 0.01, "M during a game")
+        n = self.byte(emu, "catdoku_n")
+        cats = emu.read("catdoku_cats", 2 * n)
+        wrong = next(c for c in range(n) if all((0, c) != (cats[2 * i], cats[2 * i + 1]) for i in range(n)))
+        emu.write("cursor_row", 0)
+        emu.write("cursor_col", wrong)
+        self.assertGreater(self.loudness(emu, 40, press="return"), 0.05, "the effects still sound")
+        # M and ESC in the same frame: the player changes song right before the
+        # CATDOKU.SAV write (stopping it there once left the write returning to a
+        # corrupted stack)
+        self.tap(emu, "space", 60)                                      # closes the life window
+        emu.key(*KEYS["m"], True)
+        emu.key(*KEYS["esc"], True)
+        emu.run(4)
+        emu.key(*KEYS["m"], False)
+        emu.key(*KEYS["esc"], False)
+        emu.run(200)
+        self.assertEqual(self.byte(emu, "game_state"), STATE_LEVEL_SELECT)
+        frames = self.word(emu, "fwk_system_frame_count")
+        emu.run(50)
+        self.assertNotEqual(self.word(emu, "fwk_system_frame_count"), frames, "the game goes on after the write")
+        again = self.boot(self.export(emu))
+        self.assertEqual(self.byte(again, "catdoku_save_buffer + 7") & 0x40, 0, "M again: music on, written by ESC")
+        self.assertNotEqual(self.byte(again, f"catdoku_save_buffer + {SAVE_RESUME}"), 0xFF, "the game was kept")
+
+    def test_the_menu_has_five_items_and_music_is_kept_on_the_disc(self):
+        emu = self.boot()
+        for _ in range(4):
+            self.tap(emu, "down")
+        self.assertEqual(self.byte(emu, "menu_selection"), common_constant("MENU_ITEM_MUSIC"))
+        top = common_constant("MENU_ITEM_Y") + 4 * common_constant("MENU_ITEM_STEP")
+        screen = self.pens(emu)
+        self.assertEqual(screen[top + 1][40], PEN_YELLOW, "MUSIC box selected")
+        self.assertLess(top + common_constant("MENU_BOX_H"), 192, "the last box stays inside the frame")
+        before = [row[:] for row in screen[top:top + 13]]
+        self.tap(emu, "return", 200)                                    # MUSIC:OFF, written
+        self.assertNotEqual([row[:] for row in self.pens(emu)[top:top + 13]], before, "the item shows OFF")
+        self.tap(emu, "down")
+        self.assertEqual(self.byte(emu, "menu_selection"), common_constant("MENU_ITEM_MUSIC"), "last item")
+        again = self.boot(self.export(emu))
+        self.assertEqual(self.byte(again, "catdoku_save_buffer + 7") & 0x40, 0x40, "MUSIC OFF kept")
+        self.assertLess(self.loudness(again), 0.01, "boots without music")
 
     # -- lives and the cost of hints --------------------------------------------------
     def wrong_cat(self, emu, nth: int):
@@ -739,7 +851,7 @@ class Emulator(unittest.TestCase):
         # EXPERT levels with the model's own hints (they reach FIT and TRIAL).
         rng = random.Random(7)
         seen = set()
-        for difficulty in range(5):
+        for difficulty in range(4):
             emu = self.boot()
             self.open_level(emu, difficulty)
             n, grid, cats = self.board(emu)
@@ -761,7 +873,7 @@ class Emulator(unittest.TestCase):
         for item in (0, 20):
             emu = self.boot()
             self.tap(emu, "return", 30)
-            for _ in range(4):
+            for _ in range(3):                                          # EXPERT
                 self.tap(emu, "space", 30)
             for _ in range(item):
                 self.tap(emu, "right", 4)
@@ -794,7 +906,7 @@ class Emulator(unittest.TestCase):
         self.assertEqual((self.byte(emu, "cursor_row"), self.byte(emu, "cursor_col")), (r, c))
         # TRIAL on an EXPERT level: the second H puts the X
         emu = self.boot()
-        self.open_level(emu, 4)
+        self.open_level(emu, 3)
         n, grid, cats = self.board(emu)
         marks = [0] * (n * n)
         while True:

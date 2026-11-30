@@ -9,9 +9,9 @@
 ;; ---- Data area ----
 .area _DATA
 
-menu_selection:: .db 0       ; current menu item: 0 NEW GAME, 1 CONTINUE, 2 RULES, 3 AUTO MARK
+menu_selection:: .db 0       ; current menu item: 0 NEW GAME, 1 CONTINUE, 2 RULES, 3 AUTO MARK, 4 MUSIC
 menu_dirty:: .db 1           ; redraw only when set
-level_select_diff:: .db 0     ; current difficulty (0-4)
+level_select_diff:: .db 0     ; current difficulty (0-3)
 level_select_item:: .db 0     ; current level within difficulty (0-39)
 game_state:: .db 0           ; global game state (STATE_*)
 
@@ -25,16 +25,17 @@ str_cn_detail_2: .asciz "WILL BE DELETED"
 str_cn_keys: .asciz "RETURN:YES   ESC:NO"
 str_menu_auto_on: .asciz "AUTO MARK:ON"
 str_menu_auto_off: .asciz "AUTO MARK:OFF"
+str_menu_music_on: .asciz "MUSIC:ON"
+str_menu_music_off: .asciz "MUSIC:OFF"
 str_ls_title: .asciz "SELECT LEVEL"
 str_ls_best: .asciz "BEST:"
 str_ls_none: .asciz "--"
 str_ls_help: .asciz "RETURN:PLAY SPACE:DIFFICULTY ESC:BACK"
-str_diff_0: .asciz "BEGINNER"
-str_diff_1: .asciz "EASY"
-str_diff_2: .asciz "MEDIUM"
-str_diff_3: .asciz "HARD"
-str_diff_4: .asciz "EXPERT"
-ls_diff_names: .dw str_diff_0, str_diff_1, str_diff_2, str_diff_3, str_diff_4
+str_diff_0: .asciz "EASY"
+str_diff_1: .asciz "MEDIUM"
+str_diff_2: .asciz "HARD"
+str_diff_3: .asciz "EXPERT"
+ls_diff_names: .dw str_diff_0, str_diff_1, str_diff_2, str_diff_3
 ls_prev_item: .db 0
 ls_keys: .db 0
 ls_item: .db 0
@@ -51,7 +52,7 @@ menu_prev: .db 0                  ; item to redraw unselected after a move
 mdi_item: .db 0                   ; _menu_draw_item
 mdi_y: .db 0
 mdi_pen: .db 0
-menu_item_strings: .dw str_menu_new, str_menu_cont, str_menu_rules, str_menu_auto_off
+menu_item_strings: .dw str_menu_new, str_menu_cont, str_menu_rules, str_menu_auto_off, str_menu_music_off
 ;; Paw in the selected box (5x5, bit 7 = left pixel)
 menu_paw: .db 0x50, 0xA8, 0x20, 0x70, 0x70
 
@@ -83,7 +84,7 @@ _mu_down:
     bit 1, a            ; DOWN
     jr z, _mu_enter
     ld a, (menu_selection)
-    cp #3                         ; last item: AUTO MARK
+    cp #MENU_ITEM_MUSIC           ; the last item
     jr z, _mu_enter
     ld a, (menu_selection)
     ld (menu_prev), a
@@ -100,17 +101,23 @@ _mu_enter:
     jr z, _mu_new
     cp #2
     jr z, _mu_rules
-    cp #3
+    cp #MENU_ITEM_MUSIC
+    jr z, _mu_music
+    cp #MENU_ITEM_AUTO_MARK
     jr nz, _mu_continue
     ;; AUTO MARK: flip it, show it, keep it on the disc
     call save_toggle_auto_mark
-    ld a, #3
+    ld a, #MENU_ITEM_AUTO_MARK
     call _menu_draw_item
     call save_write_settings
     ld a, #SFX_NAV
     ld b, #10
     ld c, #1
     jp fwk_audio_play_sfx
+;; MUSIC: on/off (music_toggle redraws this item), kept on the disc
+_mu_music:
+    call music_toggle
+    jp save_write_settings
 _mu_rules:
     ld a, #STATE_RULES
     ld (game_state), a
@@ -195,7 +202,7 @@ _mu_item_loop:
     call _menu_draw_item
     pop af
     inc a
-    cp #4
+    cp #MENU_ITEM_MUSIC + 1
     jr nz, _mu_item_loop
     ret
 
@@ -766,9 +773,10 @@ str_rules_key: .asciz "PRESS ANY KEY"
 ;; _menu_redraw_moved
 ;;   After a move: menu_prev drawn unselected, menu_selection selected.
 ;; _menu_draw_item
-;;   In: A = item 0..3. Its box: yellow with orange border, the paw and black
+;;   In: A = item 0..4. Its box: yellow with orange border, the paw and black
 ;;   text when selected; else dark red with olive border and white text (grey
-;;   for CONTINUE while nothing is completed). Item 3 shows AUTO MARK:ON/OFF.
+;;   for CONTINUE while nothing is completed). Item 3 shows AUTO MARK:ON/OFF,
+;;   item 4 MUSIC:ON/OFF.
 ;;   Modifies: AF, BC, DE, HL, IY.
 ;; ----------------------------------------------------------------------------
 _menu_redraw_moved:
@@ -776,6 +784,7 @@ _menu_redraw_moved:
     call _menu_draw_item
     ld a, (menu_selection)
     ; fall through
+menu_draw_item::
 _menu_draw_item:
     ld (mdi_item), a
     ld c, a
@@ -783,7 +792,7 @@ _menu_draw_item:
     add a, a
     add a, a
     add a, a
-    add a, c                      ; x17
+    sub c                         ; x15 (MENU_ITEM_STEP)
     add a, #MENU_ITEM_Y
     ld (mdi_y), a
     ld a, (menu_selection)
@@ -831,13 +840,22 @@ _mdi_text:
     ld h, (hl)
     ld l, a
     ld a, (mdi_item)
-    cp #3
+    cp #MENU_ITEM_MUSIC
+    jr z, _mdi_music
+    cp #MENU_ITEM_AUTO_MARK
     jr nz, _mdi_string
     call save_get_auto_mark
     or a
     ld hl, #str_menu_auto_off
     jr z, _mdi_string
     ld hl, #str_menu_auto_on
+    jr _mdi_string
+_mdi_music:
+    call save_get_music
+    or a
+    ld hl, #str_menu_music_off
+    jr z, _mdi_string
+    ld hl, #str_menu_music_on
 _mdi_string:
     push hl
     pop iy

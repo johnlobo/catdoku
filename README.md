@@ -12,6 +12,7 @@ El objetivo: colocar n gatos, uno por región, fila y columna, sin que dos se to
 - **ESPACIO**: poner o quitar una X (casilla descartada).
 - **H**: pista (ver abajo). Un segundo H lleva el selector a la casilla, o pone la X en una pista de "probar y descartar".
 - **ESC**: volver a la selección de nivel. La partida se guarda en `CATDOKU.SAV` y CONTINUE la retoma.
+- **M**: música sí/no, en cualquier pantalla (también la opción MUSIC del menú). Los efectos siguen sonando.
 
 ## Pistas
 H no da la solución: hace parpadear las casillas en las que hay algo que ver y lo explica en la franja de ayuda. Cada pista cuesta tiempo: la pista k de la partida suma 15·k segundos al reloj (15, 30, 45...; `HINT_COST_SECONDS`). El segundo H de una misma pista no cuenta como otra. Busca, por orden:
@@ -29,12 +30,12 @@ Un segundo H lleva el selector a la casilla de la pista (la única libre, la X e
 ## Fin de partida
 - **Victoria**: con los n gatos colocados aparece "LEVEL COMPLETE!" con el tiempo y, debajo, "NEW BEST!" si es el primero o mejora el récord, o "BEST:n" con el récord que se mantiene. El nivel queda completado y, si el tiempo es mejor, se guarda en `CATDOKU.SAV`. RETURN juega el nivel siguiente (también al cruzar de dificultad; tras el último, vuelve a la selección) y ESC vuelve a la selección de nivel.
 - **Vida y gato equivocado**: cada partida empieza con 1 vida (cuadro LIVES; LIVES y TIME, del mismo ancho, van centrados como pareja en la parte superior). El primer gato en una casilla que no es de la solución gasta la vida: la casilla recibe una X y una ventana avisa ("NO CAT THERE", "0 LIVES LEFT"); el reloj se para hasta pulsar una tecla. El segundo termina la partida ("NO CAT THERE", "GAME OVER").
-- **Tiempo**: cada dificultad tiene su límite (Iniciación y Fácil 1000 s, Medio 1500, Difícil 2000, Experto 3000; `game_time_limits` en `game.s`). Al alcanzarlo la partida termina ("TIME UP"). El reloj muestra hasta 4 cifras.
+- **Tiempo**: cada dificultad tiene su límite (EASY 1000 s, MEDIUM 1500, HARD 2000, EXPERT 3000; `game_time_limits` en `game.s`). Al alcanzarlo la partida termina ("TIME UP"). El reloj muestra hasta 4 cifras.
 
 Cada nivel tiene una única solución que se obtiene por deducción, sin adivinar (ver `catdoku/doc/compendio-catdoku.md`).
 
 ## Menú
-NEW GAME, CONTINUE, RULES (pantalla de reglas) y AUTO MARK.
+NEW GAME, CONTINUE, RULES (pantalla de reglas), AUTO MARK y MUSIC.
 
 - **NEW GAME**: si hay niveles completados o una partida guardada, pide confirmación ("ERASE ALL PROGRESS?", RETURN sí, ESC no) y borra de `CATDOKU.SAV` la partida guardada, los niveles completados y los mejores tiempos (AUTO MARK se conserva). Después abre la selección en el primer nivel. Sin progreso no pregunta.
 - **CONTINUE**: retoma la partida que se dejó con ESC (gatos, X y tiempo). Si no hay ninguna, abre la selección en el primer nivel no completado. Sale en gris y el cursor la salta mientras no haya ni partida guardada ni niveles completados.
@@ -54,6 +55,9 @@ Las pantallas siguen `docs/maqueta.png` (menú, selección de nivel y partida), 
 - `ui.s`: fondos, rectángulos y cajas con precisión de píxel, texto con la fuente 3x6 (y a doble altura, 3x12, con `ui_text_big` / `ui_text_in_big`: cada fila dos veces) y la franja de ayuda. Los títulos en caja (RULES, LEVEL COMPLETE!, TIME UP, ERASE ALL PROGRESS?) van a doble altura.
 
 `generated/catdoku_ui.s` se genera con `scripts/gen_ui.py` (`--check` falla si cambiaría).
+
+## MUSIC
+Opción del menú principal (RETURN la activa o desactiva y la guarda en `CATDOKU.SAV`); la tecla M hace lo mismo en cualquier pantalla y se guarda con la siguiente escritura del fichero. El reproductor AKG toca música y efectos juntos, así que con la música apagada sigue funcionando con `catdoku_silence`, una subcanción de pistas vacías escrita a mano al final de `generated/catdoku_music.s` (`music.s`): los efectos siguen sonando.
 
 ## AUTO MARK
 Opción del menú principal (RETURN la activa o desactiva; se guarda en `CATDOKU.SAV`). Al poner un gato correcto, marca con X las casillas vacías de su fila, su columna, su región y sus 8 vecinas.
@@ -79,29 +83,29 @@ glasnost test      # integridad del proyecto y compilación
 ```
 
 ## Pruebas
-`tests/test_catdoku.py` contiene comprobaciones en el host (tabla de niveles, constantes, las tres copias de la paleta, `generated/catdoku_ui.s` al día) y partidas automáticas en BluePixel headless: menú y selección de nivel iguales píxel a píxel a la maqueta (salvo los ":"), la huella que sigue a la selección, niveles completados en verde solo en su dificultad, pistas iguales al modelo, segundo H, ESC y CONTINUE con la partida guardada, olvidarla al perder, la migración de la versión 2, AUTO MARK, guardado tras reiniciar, reglas, repetición de cursor, centrado de los cinco tamaños y del tiempo, NEW GAME/CONTINUE, la migración de un `CATDOKU.SAV` de versión 1, el reloj (4 cifras, sin desbordar el contador de frames de 16 bits), el límite de tiempo de cada dificultad, la pantalla de victoria (NEW BEST!/BEST:n, RETURN al nivel siguiente, ESC a la selección), el selector (sombra y marcas) y los títulos a doble altura, la vida (ventana, X, reloj parado, segundo fallo), el coste de las pistas (15, 30, 45), las vidas y pistas de la partida guardada y la migración de la versión 3.
+`tests/test_catdoku.py` contiene comprobaciones en el host (tabla de niveles, constantes, las tres copias de la paleta, `generated/catdoku_ui.s` al día) y partidas automáticas en BluePixel headless: menú y selección de nivel iguales píxel a píxel a la maqueta (salvo los ":"), la huella que sigue a la selección, niveles completados en verde solo en su dificultad, pistas iguales al modelo, segundo H, ESC y CONTINUE con la partida guardada, olvidarla al perder, la migración de la versión 2, AUTO MARK, guardado tras reiniciar, reglas, repetición de cursor, centrado de los cinco tamaños y del tiempo, NEW GAME/CONTINUE, la migración de un `CATDOKU.SAV` de versión 1, el reloj (4 cifras, sin desbordar el contador de frames de 16 bits), el límite de tiempo de cada dificultad, la pantalla de victoria (NEW BEST!/BEST:n, RETURN al nivel siguiente, ESC a la selección), el selector (sombra y marcas) y los títulos a doble altura, la vida (ventana, X, reloj parado, segundo fallo), el coste de las pistas (15, 30, 45), las vidas y pistas de la partida guardada la migración de la versión 3, la renumeración a 160 niveles de la versión 4, la tecla M y la opción MUSIC (silencio con la música apagada y efectos que siguen sonando, leído del audio del emulador).
 
 ```sh
 python3 -m unittest discover -s tests -v
 ```
 
-Las pruebas con emulador se saltan si no encuentran BluePixel. Por defecto lo buscan junto a GlasnostFWK (`../BluePixel`); también aceptan `GLASNOST_ROOT`, `BLUEPIXEL_HEADLESS` y `BLUEPIXEL_ROMS`. El proyecto debe estar en una carpeta llamada `catdoku`, porque `glasnost build` lo exige. Con `CATDOKU_SLOW=1` también se regeneran los 200 niveles y se comparan con los del repositorio (algo más de un minuto).
+Las pruebas con emulador se saltan si no encuentran BluePixel. Por defecto lo buscan junto a GlasnostFWK (`../BluePixel`); también aceptan `GLASNOST_ROOT`, `BLUEPIXEL_HEADLESS` y `BLUEPIXEL_ROMS`. El proyecto debe estar en una carpeta llamada `catdoku`, porque `glasnost build` lo exige. Con `CATDOKU_SLOW=1` también se regeneran los 160 niveles y se comparan con los del repositorio (algo más de un minuto).
 
 ## Niveles
-200 niveles pregenerados: 40 por dificultad (Iniciación 5x5, Fácil 6x6, Medio 7x7, Difícil 8x8, Experto 9x9).
-El progreso se guarda en `CATDOKU.SAV` en el DSK (versión 4: cabecera, partida guardada de 86 bytes con sus vidas y pistas usadas, y un registro de 5 bytes por nivel completado). Un fichero de la versión 3 conserva sus niveles y su partida guardada, que recibe 1 vida y 0 pistas; uno de la versión 2 conserva sus niveles completados. Uno de la versión 1 (los niveles anteriores a esta curva) pierde los niveles completados y los tiempos, porque se refieren a otros tableros, y conserva AUTO MARK.
+160 niveles pregenerados: 40 por dificultad. EASY son 20 de 5x5 y luego 20 de 6x6; MEDIUM 7x7, HARD 8x8 y EXPERT 9x9.
+El progreso se guarda en `CATDOKU.SAV` en el DSK (versión 5: cabecera con las opciones AUTO MARK y MUSIC, partida guardada de 86 bytes con sus vidas y pistas usadas, y un registro de 5 bytes por nivel completado). Los ficheros de las versiones 2 a 4 numeraban 200 niveles: al cargarlos, los niveles que siguen en el juego conservan su récord con su nuevo número y los 40 que salieron se olvidan (también la partida guardada si era de uno de ellos). Un fichero de la versión 3 conserva su partida guardada, que recibe 1 vida y 0 pistas. Uno de la versión 1 (los niveles anteriores a esta curva) pierde los niveles completados y los tiempos, porque se refieren a otros tableros, y conserva AUTO MARK.
 
 Técnica más difícil que necesita cada nivel (T1 casillas forzadas, T2 y T3 palomar con una o con dos o tres unidades, T4 probar y descartar):
 
 | Dificultad | Tablero | Técnica | Usos de T4 |
 |---|---|---|---|
-| Iniciación | 5x5 | T1-T2 | 0 |
-| Fácil | 6x6 | T2-T3 | 0 |
-| Medio | 7x7 | T3 | 0 |
-| Difícil | 8x8 | T4 | 1-10 |
-| Experto | 9x9 | T4 | 11 o más |
+| EASY (niveles 1-20) | 5x5 | T1-T2 | 0 |
+| EASY (niveles 21-40) | 6x6 | T2-T3 | 0 |
+| MEDIUM | 7x7 | T3 | 0 |
+| HARD | 8x8 | T4 | 1-10 |
+| EXPERT | 9x9 | T4 | 11 o más |
 
-Dentro de cada dificultad, los 40 niveles van de más fácil a más difícil: primero por usos de T4, luego por técnica y luego por número de pasos.
+El generador produce 40 tableros de cada tamaño y los ordena de más fácil a más difícil (primero por usos de T4, luego por técnica y luego por número de pasos). De los de 5x5 y 6x6 se queda uno de cada dos (`KEEP_HALF`), así que EASY conserva la curva entera de cada tamaño.
 
 `generated/catdoku_levels.s` se genera con `scripts/gen_catdoku_levels.py`. Ese script importa `catdoku/doc/generador_catdoku.py`, la implementación de referencia del compendio, acepta cada tablero con las bandas de la tabla (`BANDS`) en lugar de las del compendio, usa semillas fijas y comprime cada nivel con `zx7b`. El resultado es reproducible (algo más de un minuto):
 

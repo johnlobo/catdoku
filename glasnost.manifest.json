@@ -25,6 +25,7 @@
     "save.s",
     "ui.s",
     "hint.s",
+    "music.s",
     "common.inc",
     "generated/project.inc",
     "generated/catdoku_levels.s",

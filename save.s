@@ -16,7 +16,8 @@
 ;; seconds, low and high; the 81 cells of catdoku_marks; lives left; hints
 ;; used), then one 5-byte
 ;; entry per completed level: level id, time low, time high, 0, 0. 0xFF ends
-;; the list. Bit 7 of the version byte (offset 7) is the AUTO MARK option.
+;; the list. Bit 7 of the version byte (offset 7) is the AUTO MARK option, bit 6
+;; is MUSIC OFF (0: music on, so older files keep the music).
 SAVE_HEADER_SIZE = 8
 SAVE_RESUME_SIZE = 86
 SAVE_ENTRIES_OFFSET = 94          ; SAVE_RESUME_OFFSET (common.inc) + SAVE_RESUME_SIZE
@@ -24,13 +25,18 @@ SAVE_ENTRY_SIZE = 5
 SAVE_ENTRIES_V3 = 92              ; where version 3 kept its entries
 SAVE_FLAGS_OFFSET = 7
 SAVE_FLAG_AUTO_MARK = 0x80
-;; Version 3 added the unfinished game, version 4 its lives and hints used.
-;; Versions 2 and 3 have the same levels: their entries move after the
-;; current block (a version-3 unfinished game gets 1 life and 0 hints). A
-;; version-1 file refers to other boards, so loading one forgets its progress
-;; and keeps AUTO MARK.
-SAVE_VERSION = 4
-SAVE_ENTRIES_SIZE = 1000          ; CATDOKU_NUM_LEVELS * SAVE_ENTRY_SIZE
+SAVE_FLAG_MUSIC_OFF = 0x40
+SAVE_VERSION_MASK = 0x3F
+;; Version 3 added the unfinished game, version 4 its lives and hints used,
+;; version 5 the 160-level numbering (EASY = the old BEGINNER and EASY, one
+;; level of two; see _sl_map) and the MUSIC option. Versions 2 to 4 have the
+;; same boards: their entries move after the current block (a version-3
+;; unfinished game gets 1 life and 0 hints), then every level id is renumbered
+;; and the levels that left the game are forgotten. A version-1 file refers to
+;; other boards, so loading one forgets its progress and keeps AUTO MARK.
+SAVE_VERSION = 5
+SAVE_ENTRIES_SIZE = 1000          ; 200 entries: the size of the files of versions 2..4
+                                  ; (fwk_disk_load reads a whole file), 160 used
 SAVE_BUFFER_SIZE = 1094           ; SAVE_ENTRIES_OFFSET + SAVE_ENTRIES_SIZE
 
 catdoku_save_buffer:: .ds SAVE_BUFFER_SIZE
@@ -94,9 +100,11 @@ save_load::
     cp #'A'
     jr nz, _sl_empty
     ld a, (catdoku_save_buffer + SAVE_FLAGS_OFFSET)
-    and #0x7F
+    and #SAVE_VERSION_MASK
     cp #SAVE_VERSION
     jr z, _sl_current
+    cp #4
+    jr z, _sl_version             ; same layout: only the level ids change
     cp #3
     jr z, _sl_from_3
     cp #2
@@ -144,10 +152,13 @@ _sl_from_2:
     ld a, #0xFF
     ld (catdoku_save_buffer + SAVE_RESUME_OFFSET), a
 _sl_version:
+    ;; Version 5 (AUTO MARK kept; MUSIC OFF is 0 in older files), then the
+    ;; 200-level ids become the 160-level ones.
     ld a, (catdoku_save_buffer + SAVE_FLAGS_OFFSET)
     and #SAVE_FLAG_AUTO_MARK
     or #SAVE_VERSION
     ld (catdoku_save_buffer + SAVE_FLAGS_OFFSET), a
+    call _sl_renumber
     jr _sl_current
 
 _sl_empty:
@@ -180,6 +191,82 @@ _sl_move_entries:
     ld de, #catdoku_save_buffer + SAVE_BUFFER_SIZE - 1
     ld bc, #SAVE_ENTRIES_SIZE
     lddr
+    ret
+
+;; ----------------------------------------------------------------------------
+;; _sl_renumber
+;;   200-level ids to 160-level ids (_sl_map) in the unfinished game and in
+;;   every entry; entries of levels that left the game are removed and the
+;;   space they leave becomes 0xFF. Modifies: AF, BC, DE, HL.
+;; _sl_map
+;;   In: A = old level id (0..199). Out: A = new id, or 0xFF if it left:
+;;   0..79 even -> EASY (0, 2.. 38 -> 0..19; 40, 42.. 78 -> 20..39), odd -> 0xFF;
+;;   80..199 -> 40..159. Modifies: AF.
+;; ----------------------------------------------------------------------------
+_sl_renumber:
+    ld a, (catdoku_save_buffer + SAVE_RESUME_OFFSET)
+    cp #0xFF
+    jr z, _slr_entries
+    call _sl_map
+    ld (catdoku_save_buffer + SAVE_RESUME_OFFSET), a
+_slr_entries:
+    ld hl, #catdoku_save_buffer + SAVE_ENTRIES_OFFSET    ; read
+    ld de, #catdoku_save_buffer + SAVE_ENTRIES_OFFSET    ; write
+    ld b, #SAVE_ENTRIES_SIZE / SAVE_ENTRY_SIZE
+_slr_entry:
+    ld a, (hl)
+    cp #0xFF
+    jr z, _slr_fill
+    call _sl_map
+    cp #0xFF
+    jr z, _slr_drop
+    ld (de), a
+    inc hl
+    inc de
+    push bc
+    ld bc, #SAVE_ENTRY_SIZE - 1
+    ldir
+    pop bc
+    jr _slr_next
+_slr_drop:
+    push de
+    ld de, #SAVE_ENTRY_SIZE
+    add hl, de
+    pop de
+_slr_next:
+    djnz _slr_entry
+_slr_fill:
+    ld a, e                       ; 0xFF from the write pointer to the read one
+    cp l
+    jr nz, _slr_ff
+    ld a, d
+    cp h
+    ret z
+_slr_ff:
+    ld a, #0xFF
+    ld (de), a
+    inc de
+    jr _slr_fill
+
+_sl_map:
+    cp #80
+    jr c, _slm_easy
+    sub #40
+    ret
+_slm_easy:
+    bit 0, a
+    jr nz, _slm_gone
+    cp #40
+    jr c, _slm_half               ; 0..38 -> 0..19
+    sub #40
+    srl a
+    add a, #20                    ; 40..78 -> 20..39
+    ret
+_slm_half:
+    srl a
+    ret
+_slm_gone:
+    ld a, #0xFF
     ret
 
 _save_magic: .ascii "CATDOKU"
@@ -307,6 +394,23 @@ save_get_auto_mark::
 save_toggle_auto_mark::
     ld a, (catdoku_save_buffer + SAVE_FLAGS_OFFSET)
     xor #SAVE_FLAG_AUTO_MARK
+    ld (catdoku_save_buffer + SAVE_FLAGS_OFFSET), a
+    ret
+
+;; save_get_music: Out: A = 1 if the music is on, 0 otherwise. Modifies: AF.
+;; save_toggle_music: flips the MUSIC option in the buffer (not written).
+;; Modifies: AF.
+save_get_music::
+    ld a, (catdoku_save_buffer + SAVE_FLAGS_OFFSET)
+    and #SAVE_FLAG_MUSIC_OFF
+    ld a, #1
+    ret z
+    xor a
+    ret
+
+save_toggle_music::
+    ld a, (catdoku_save_buffer + SAVE_FLAGS_OFFSET)
+    xor #SAVE_FLAG_MUSIC_OFF
     ld (catdoku_save_buffer + SAVE_FLAGS_OFFSET), a
     ret
 

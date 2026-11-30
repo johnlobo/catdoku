@@ -17,7 +17,8 @@
 .globl fwk_zx7b_unpack
 .globl fwk_disk_init, fwk_disk_load, fwk_disk_save
 .globl fwk_audio_init_music, fwk_audio_init_sfx, fwk_audio_start, fwk_audio_stop, fwk_audio_play_sfx
-.globl audio_songStart, audio_sfxSoundEffects
+.globl audio_songStart, audio_sfxSoundEffects, catdoku_silence
+.globl fwk_audio_active, music_init, music_toggle, music_check_key, menu_draw_item, save_get_music, save_toggle_music, cpct_isKeyPressed_asm
 .globl board_load_level, board_get_cell, board_set_cell, board_check_win, board_get_hint, board_get_mark
 .globl menu_update, level_select_update, rules_update, confirm_new_update, game_update, game_draw_number_at, game_format_number, game_seconds_buf, game_prev_best, game_new_best, game_lives, game_hints_used, current_level_id, level_select_diff, level_select_item, menu_dirty, menu_title_box, menu_text_centred
 .globl str_game_time
@@ -51,12 +52,14 @@ STATE_RULES = 7                   ; rules screen, from the main menu
 STATE_CONFIRM_NEW = 8             ; NEW GAME with progress: confirm erasing it
 STATE_LIFE_LOST = 9               ; a wrong cat with a life left: the window
 
-;; ---- Main menu: NEW GAME, CONTINUE, RULES, AUTO MARK (boxes of the design) ----
+;; ---- Main menu: NEW GAME, CONTINUE, RULES, AUTO MARK, MUSIC ----
 MENU_BOX_X = 35
 MENU_BOX_W = 90
 MENU_BOX_H = 13
 MENU_ITEM_Y = 116                 ; top of the first box
-MENU_ITEM_STEP = 17
+MENU_ITEM_STEP = 15                ; 5 boxes of 13 lines: 116..188
+MENU_ITEM_AUTO_MARK = 3
+MENU_ITEM_MUSIC = 4                ; the last item
 
 ;; ---- Level select: 8 x 5 boxes, difficulty box, BEST box ----
 LS_BOX_X = 10                     ; first column; then every LS_BOX_STEP_X
@@ -141,8 +144,9 @@ CELL_MARK = 2
 CATDOKU_MAX_N = 9
 CATDOKU_MAX_CATS = 9
 CATDOKU_MAX_CELLS = 81
-CATDOKU_NUM_LEVELS = 200
-CATDOKU_DIFFICULTIES = 5
+;; EASY (20 boards 5x5, then 20 6x6), MEDIUM 7x7, HARD 8x8, EXPERT 9x9
+CATDOKU_NUM_LEVELS = 160
+CATDOKU_DIFFICULTIES = 4
 CATDOKU_LEVELS_PER_DIFF = 40      ; CATDOKU_NUM_LEVELS / CATDOKU_DIFFICULTIES
 CATDOKU_DECOMP_BUFFER_SIZE = 128
 

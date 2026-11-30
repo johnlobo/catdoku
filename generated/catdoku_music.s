@@ -1261,3 +1261,32 @@ audio_songSubsong0_SpeedTrack0:
 audio_songSubsong0_EventTrack0:
     .db 255
 
+
+;; ---------------------------------------------------------------------------
+;; Hand-written for catdoku (not from Arkos Tracker): catdoku_silence, a song
+;; with this song's tables and one subsong whose three channels play
+;; audio_songSubsong0_Track2 (no note, wait 127) in a loop, with the header and
+;; speed of subsong 0. music.s plays it when the music is off, so the player
+;; keeps running and the sound effects still sound.
+catdoku_silence::
+    .str \AT30\
+    .dw audio_songArpeggioTable
+    .dw audio_songPitchTable
+    .dw audio_songInstrumentTable
+    .dw audio_songEffectBlockTable
+    .dw catdoku_silence_Subsong0
+catdoku_silence_Subsong0:
+    .db 2
+    .db 0
+    .db 1
+    .db 0
+    .db 23
+    .db 6
+    .db 5
+catdoku_silence_Linker_Loop:
+    .dw audio_songSubsong0_Track2
+    .dw audio_songSubsong0_Track2
+    .dw audio_songSubsong0_Track2
+    .dw audio_songSubsong0_LinkerBlock0
+    .dw 0
+    .dw catdoku_silence_Linker_Loop
