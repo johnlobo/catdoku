@@ -11,7 +11,7 @@
 
 menu_selection:: .db 0       ; current menu item: 0 NEW GAME, 1 CONTINUE, 2 RULES, 3 AUTO MARK, 4 MUSIC
 menu_dirty:: .db 1           ; redraw only when set
-level_select_diff:: .db 0     ; current difficulty (0-3)
+level_select_diff:: .db 0     ; current difficulty (0-4)
 level_select_item:: .db 0     ; current level within difficulty (0-39)
 game_state:: .db 0           ; global game state (STATE_*)
 
@@ -35,7 +35,8 @@ str_diff_0: .asciz "EASY"
 str_diff_1: .asciz "MEDIUM"
 str_diff_2: .asciz "HARD"
 str_diff_3: .asciz "EXPERT"
-ls_diff_names: .dw str_diff_0, str_diff_1, str_diff_2, str_diff_3
+str_diff_4: .asciz "MASTER"
+ls_diff_names: .dw str_diff_0, str_diff_1, str_diff_2, str_diff_3, str_diff_4
 ls_prev_item: .db 0
 ls_keys: .db 0
 ls_item: .db 0

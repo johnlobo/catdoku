@@ -2,12 +2,17 @@
 ;;
 ;; A cell is a candidate when it is empty (catdoku_marks 0) and no placed cat
 ;; shares its row, column or region or touches it. Units are rows, columns and
-;; regions (unit u = 9 * family + item; family 0 rows, 1 columns, 2 regions).
+;; regions (unit u = CATDOKU_MAX_N * family + item; family 0 rows, 1 columns, 2 regions).
 ;; hint_find returns the first that applies of ERR, RULED, ONE, FIT, TRIAL
 ;; (see tests/hint_model.py for the exact rules).
 
 .module game_hint
+;; CATDOKU_MAX_N is 11: the units are 11 * family + item (written out as
+;; x8 + 3x below, not with the constant).
 .include "common.inc"
+.if CATDOKU_MAX_N - 11
+    .error 1                      ; the units below multiply by 11 by hand
+.endif
 
 .area _DATA
 hint_kind:: .db 0                 ; HINT_*
@@ -15,21 +20,21 @@ hint_target:: .db 0               ; cell index (row * n + col)
 hint_k:: .db 0                    ; FIT: units involved (1..3)
 hint_fam_a:: .db 0                ; ONE: family of the unit; FIT: family A
 hint_fam_b:: .db 0                ; FIT: family B
-hint_blink:: .ds 81               ; 1: the cell blinks
+hint_blink:: .ds CATDOKU_MAX_CELLS               ; 1: the cell blinks
 
-h_cat: .ds 81                     ; placed cats (marks, or a trial)
-h_cand: .ds 81                    ; candidates
-h_base: .ds 81                    ; candidates of the real state (trials)
-h_sol: .ds 81                     ; 1: a solution cell
-h_cr: .ds 81                      ; row of each cell
-h_cc: .ds 81                      ; column of each cell
-h_rstart: .ds 9                   ; row * n
-h_has: .ds 27                     ; unit holds a cat
-h_cnt: .ds 27                     ; candidates in the unit
-h_last: .ds 27                    ; last candidate of the unit
-h_mask: .ds 72                    ; FIT: per pair, family-B bits of each family-A item
+h_cat: .ds CATDOKU_MAX_CELLS                     ; placed cats (marks, or a trial)
+h_cand: .ds CATDOKU_MAX_CELLS                    ; candidates
+h_base: .ds CATDOKU_MAX_CELLS                    ; candidates of the real state (trials)
+h_sol: .ds CATDOKU_MAX_CELLS                     ; 1: a solution cell
+h_cr: .ds CATDOKU_MAX_CELLS                      ; row of each cell
+h_cc: .ds CATDOKU_MAX_CELLS                      ; column of each cell
+h_rstart: .ds CATDOKU_MAX_N                   ; row * n
+h_has: .ds HINT_UNITS                     ; unit holds a cat
+h_cnt: .ds HINT_UNITS                     ; candidates in the unit
+h_last: .ds HINT_UNITS                    ; last candidate of the unit
+h_mask: .ds HINT_MASK_SIZE                    ; FIT: per pair, family-B bits of each family-A item
 h_valid4: .ds 8                   ; FIT: per pair, usable family-A items
-h_base_units: .ds 54              ; h_has + h_cnt of the real state (trials)
+h_base_units: .ds HINT_UNIT_TABLES              ; h_has + h_cnt of the real state (trials)
 h_ai: .db 0                       ; _h_add_cat
 h_ar: .db 0
 h_ac: .db 0
@@ -58,8 +63,9 @@ h_limit: .dw 0                    ; 1 << n
 h_pairs: .db 2, 0, 2, 1, 0, 2, 1, 2
 ;; 8 neighbours (row, column) of a cell.
 h_around: .db 0xFF, 0xFF, 0xFF, 0, 0xFF, 1, 0, 0xFF, 0, 1, 1, 0xFF, 1, 0, 1, 1
-;; Bit masks of items 0..8 (little endian words).
+;; Bit masks of items 0..10 (little endian words).
 h_bits: .dw 0x0001, 0x0002, 0x0004, 0x0008, 0x0010, 0x0020, 0x0040, 0x0080, 0x0100
+    .dw 0x0200, 0x0400
 
 ;; HL = HL + A. Modifies: AF.
 _h_add:
@@ -155,7 +161,7 @@ _hs_col:
     jr nz, _hs_row
     ;; h_sol, h_missing
     ld hl, #h_sol
-    ld b, #81
+    ld b, #CATDOKU_MAX_CELLS
     xor a
 _hs_clear:
     ld (hl), a
@@ -226,12 +232,13 @@ _h_unit:
     call _h_fam
     ld b, a
     ld a, (h_f)
-    add a, a
-    add a, a
-    add a, a
     ld c, a
-    ld a, (h_f)
-    add a, c                      ; 9 * family
+    add a, a
+    add a, a
+    add a, a                      ; 8 * family
+    add a, c
+    add a, c
+    add a, c                      ; CATDOKU_MAX_N (11) * family
     add a, b
     ld (h_u), a
     ret
@@ -239,7 +246,7 @@ _h_unit:
 ;; h_has / h_cnt / h_last and h_cand from h_cat and catdoku_marks.
 _h_compute:
     ld hl, #h_has
-    ld b, #54                     ; h_has and h_cnt
+    ld b, #HINT_UNIT_TABLES                     ; h_has and h_cnt
     xor a
 _hc_clear:
     ld (hl), a
@@ -417,12 +424,12 @@ _hx_item:
 _hx_next:
     inc c
     djnz _hx_item
-    ld a, c                       ; skip to the next family (9 units each)
-    add a, #9
+    ld a, c                       ; skip to the next family (CATDOKU_MAX_N units each)
+    add a, #CATDOKU_MAX_N
     ld hl, #h_n
     sub (hl)
     ld c, a
-    cp #27
+    cp #HINT_UNITS
     jr c, _hx_fam
     xor a
     ret
@@ -451,11 +458,11 @@ _hsg_next:
     inc c
     djnz _hsg_item
     ld a, c
-    add a, #9
+    add a, #CATDOKU_MAX_N
     ld hl, #h_n
     sub (hl)
     ld c, a
-    cp #27
+    cp #HINT_UNITS
     jr c, _hsg_fam
     ld a, #0xFF
     ret
@@ -464,9 +471,9 @@ _hsg_found:
     ld a, c
     ld b, #0
 _hsg_div:
-    cp #9
+    cp #CATDOKU_MAX_N
     jr c, _hsg_div_done
-    sub #9
+    sub #CATDOKU_MAX_N
     inc b
     jr _hsg_div
 _hsg_div_done:
@@ -516,7 +523,7 @@ _h_add_cat:
     call _h_add
     ld a, (hl)
     ld (h_ac), a
-    add a, #9
+    add a, #CATDOKU_MAX_N
     ld hl, #h_has
     call _h_add
     ld (hl), #1
@@ -525,7 +532,7 @@ _h_add_cat:
     call _h_add
     ld a, (hl)
     ld (h_ag), a
-    add a, #18
+    add a, #HINT_UNITS_2
     ld hl, #h_has
     call _h_add
     ld (hl), #1
@@ -577,12 +584,12 @@ _hac_out:
     call _h_add
     dec (hl)
     ld a, e
-    add a, #9
+    add a, #CATDOKU_MAX_N
     ld hl, #h_cnt
     call _h_add
     dec (hl)
     ld a, b
-    add a, #18
+    add a, #HINT_UNITS_2
     ld hl, #h_cnt
     call _h_add
     dec (hl)
@@ -626,7 +633,7 @@ _hbu_next:
 ;; ----------------------------------------------------------------------------
 hint_find::
     ld hl, #hint_blink
-    ld b, #81
+    ld b, #CATDOKU_MAX_CELLS
     xor a
 _hfd_clear:
     ld (hl), a
@@ -709,9 +716,9 @@ _hfd_one:
     jr z, _hfd_fit
     ld b, #0                      ; unit -> family, item
 _hfd_div9:
-    cp #9
+    cp #CATDOKU_MAX_N
     jr c, _hfd_div9_done
-    sub #9
+    sub #CATDOKU_MAX_N
     inc b
     jr _hfd_div9
 _hfd_div9_done:
@@ -736,11 +743,11 @@ _hfd_trial:
     ;; trial starts from a copy of the real state and adds cats one by one.
     ld hl, #h_cand
     ld de, #h_base
-    ld bc, #81
+    ld bc, #CATDOKU_MAX_CELLS
     ldir
     ld hl, #h_has
     ld de, #h_base_units
-    ld bc, #54
+    ld bc, #HINT_UNIT_TABLES
     ldir
     ld a, #0xFF
     ld (h_first), a
@@ -767,11 +774,11 @@ _hfd_try:
 _hfd_try_sim:
     ld hl, #h_base
     ld de, #h_cand
-    ld bc, #81
+    ld bc, #CATDOKU_MAX_CELLS
     ldir
     ld hl, #h_base_units
     ld de, #h_has
-    ld bc, #54
+    ld bc, #HINT_UNIT_TABLES
     ldir
     ld a, (h_j)
 _hfd_step:
@@ -1001,15 +1008,17 @@ _hft_usable:
     and d
     ret
 
-;; HL = &h_mask[pair][0]. Modifies: AF, HL.
+;; HL = &h_mask[pair][0] (pair * 2 * CATDOKU_MAX_N = pair * 22). Modifies: AF, HL.
 _hft_mask_base:
     ld a, (h_pair)
     add a, a                      ; x2
     ld l, a
     add a, a                      ; x4
+    ld h, a
     add a, a                      ; x8
     add a, a                      ; x16
     add a, l                      ; x18
+    add a, h                      ; x22
     ld hl, #h_mask
     jp _h_add
 
@@ -1054,7 +1063,7 @@ _hfy_no:
 ;; h_valid4[pair] = items without a cat and with candidates.
 _hft_masks:
     call _hft_mask_base
-    ld b, #18
+    ld b, #2 * CATDOKU_MAX_N
     xor a
 _hfm_clear:
     ld (hl), a
@@ -1103,11 +1112,13 @@ _hfm_next:
     xor a
     ld (h_i), a
 _hfm_valid:
-    ld a, (hint_fam_a)            ; unit = 9 * family + item
+    ld a, (hint_fam_a)            ; unit = CATDOKU_MAX_N (11) * family + item
     ld b, a
     add a, a
     add a, a
-    add a, a
+    add a, a                      ; 8 * family
+    add a, b
+    add a, b
     add a, b
     ld hl, #h_i
     add a, (hl)

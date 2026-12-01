@@ -31,11 +31,16 @@ hint_timer: .db 0
 hint_pos: .db 0xFF                ; next cell of a phase being drawn (0xFF: none)
 hint_toggles: .db 0
 hint_text: .ds 40
-fc_e7: .db 0                      ; byte 7 of lines 0..14: region + right gap
-fc_e7t: .db 0                     ; byte 7 of lines 7 and 8: region + gap tick
-fc_b3: .db 0                      ; line 15, byte 3: region + tick
-fc_b4: .db 0                      ; line 15, byte 4: tick + region
-fc_b7: .db 0                      ; line 15, byte 7: region + corner
+fc_e7: .db 0                      ; last byte of the lines above the gap: region + right gap
+fc_e7t: .db 0                     ; the same on the two middle lines: region + gap tick
+fc_b3: .db 0                      ; gap line, 16-pixel cell, byte 3: region + tick
+fc_b4: .db 0                      ; gap line, 16-pixel cell, byte 4: tick + region
+fc_b7: .db 0                      ; gap line, last byte: region + corner
+fc_tk: .db 0                      ; tick pen in both pixels (10-pixel cell: byte 2)
+fc_last: .ds 8                    ; the gap line below, when joined
+fc_w: .db 0                       ; cell width in bytes, height in lines,
+fc_h: .db 0                       ; and the first of its two middle lines
+fc_t1: .db 0
 fc_ptr_y: .db 0
 gdf_x: .db 0                      ; _game_draw_frame
 gdf_y: .db 0
@@ -67,10 +72,10 @@ game_hints_used:: .db 0            ; hints asked in this game (hint k costs 15*k
 game_prev_best:: .dw 0             ; best time of the level before this win (0: none)
 game_new_best:: .db 0              ; 1 if this win beat it (or there was none)
 
-;; Time limit of each difficulty in seconds (EASY .. EXPERT), index
+;; Time limit of each difficulty in seconds (EASY .. MASTER), index
 ;; current_level_id / 40. The clock shows up to 4 digits.
 game_time_limits:
-    .dw 1000, 1500, 2000, 3000
+    .dw 1000, 1500, 2000, 3000, 4000
 
 str_game_title:: .asciz "CATDOKU"
 str_game_time:: .asciz "TIME:"
@@ -473,13 +478,13 @@ _gu_render:
 ;; Orange 1-pixel frame two pixels around the board (16n + 4 pixels a side).
 ;; Modifies: AF, BC, DE, HL.
 _game_draw_frame:
-    ld a, (catdoku_n)
-    add a, a
-    add a, a
-    add a, a
-    add a, a
+    call _game_board_size
+    ld a, (gbs_w)
     add a, #4
-    ld (gdf_size), a
+    ld (gdf_size), a              ; frame width
+    ld a, (gbs_h)
+    add a, #4
+    ld (gdf_h), a                 ; frame height
     ld a, (board_x)
     add a, a
     sub #2
@@ -489,7 +494,7 @@ _game_draw_frame:
     ld (gdf_y), a
     ;; top
     call _gdf_rect_h
-    ld a, (gdf_size)
+    ld a, (gdf_h)
     dec a
     ld e, a
     ld a, (gdf_y)
@@ -507,7 +512,7 @@ _game_draw_frame:
     ld a, (gdf_y)
     ld c, a
     ld d, #1
-    ld a, (gdf_size)
+    ld a, (gdf_h)
     ld e, a
     ld a, #PEN_ORANGE
     call ui_rect
@@ -520,10 +525,34 @@ _game_draw_frame:
     ld a, (gdf_y)
     ld c, a
     ld d, #1
-    ld a, (gdf_size)
+    ld a, (gdf_h)
     ld e, a
     ld a, #PEN_ORANGE
     jp ui_rect
+
+;; ----------------------------------------------------------------------------
+;; _game_board_size
+;;   gbs_w = board width in pixels (n * 2 * board_cell_w), gbs_h = height in
+;;   lines (n * board_cell_h). Modifies: AF, B.
+;; ----------------------------------------------------------------------------
+_game_board_size:
+    ld a, (catdoku_n)
+    ld b, a
+    ld a, (board_cell_w)
+    call board_mul
+    add a, a
+    ld (gbs_w), a
+    ld a, (catdoku_n)
+    ld b, a
+    ld a, (board_cell_h)
+    call board_mul
+    ld (gbs_h), a
+    ret
+
+gbs_w: .db 0
+gbs_h: .db 0
+gdf_h: .db 0
+
 _gdf_rect_h:
     ld a, (gdf_x)
     ld b, a
@@ -611,6 +640,7 @@ _gfc_joins_done:
     ld a, (hl)
     call ui_pen_byte
     ld (fc_b4), a                 ; tick pen in both pixels, for now
+    ld (fc_tk), a
     ld a, (fc_region)
     ld e, a
     ld d, #0
@@ -666,45 +696,77 @@ _gfc_b7:
     ld (fc_b7), a
     pop bc
     push bc
-    ;; first byte = board_x + col*8, first line = board_y + row*16
-    ld a, c
-    add a, a
-    add a, a
-    add a, a
-    ld hl, #board_x
-    add a, (hl)
+    ;; The cell: lines 0..h-2 hold w-1 bytes of region and the right gap
+    ;; byte (the tick on the two middle lines); line h-1 is the gap below.
+    call board_cell_xy            ; D = first byte, E = first line
+    ld a, d
     ld (fc_x), a
-    ld a, b
-    add a, a
-    add a, a
-    add a, a
-    add a, a
-    ld hl, #board_y
-    add a, (hl)
+    ld a, e
     ld (fc_ptr_y), a
+    ld a, (board_cell_w)
+    ld (fc_w), a
+    ld a, (board_cell_h)
+    ld (fc_h), a
+    srl a
+    dec a
+    ld (fc_t1), a                 ; 7 for 16 lines, 5 for 12
+    ;; gap line when joined: region, the tick in the middle, the corner byte
+    ld hl, #fc_last
+    ld a, (fc_full)
+    ld b, #8
+_gfc_fill_last:
+    ld (hl), a
+    inc hl
+    djnz _gfc_fill_last
+    ld a, (fc_w)
+    cp #8
+    jr nz, _gfc_last_small
+    ld a, (fc_b3)                 ; 16 pixels: ticks on pixels 7 and 8
+    ld (fc_last + 3), a
+    ld a, (fc_b4)
+    ld (fc_last + 4), a
+    jr _gfc_last_corner
+_gfc_last_small:
+    ld a, (fc_tk)                 ; 10 pixels: ticks on pixels 4 and 5 (byte 2)
+    ld (fc_last + 2), a
+_gfc_last_corner:
+    ld a, (fc_w)
+    dec a
+    ld hl, #fc_last
+    add a, l
+    ld l, a
+    adc a, h
+    sub l
+    ld h, a
+    ld a, (fc_b7)
+    ld (hl), a
     ld a, (fc_ptr_y)
     ld l, a
     ld h, #0
     ld a, (fc_x)
     ld c, a
     call fwk_video_get_ptr        ; HL = first byte of line 0
-    ld b, #0                      ; B = line 0..15
+    ld b, #0                      ; B = line
 _gfc_line:
-    ld a, b
-    cp #15
+    ld a, (fc_h)
+    dec a
+    cp b
     jr z, _gfc_last
     push hl
+    ld a, (fc_w)
+    dec a
+    ld c, a
     ld a, (fc_full)
-    ld c, #7
 _gfc_byte:
     ld (hl), a
     inc hl
     dec c
     jr nz, _gfc_byte
-    ld a, b
-    cp #7
+    ld a, (fc_t1)
+    cp b
     jr z, _gfc_tick
-    cp #8
+    inc a
+    cp b
     jr z, _gfc_tick
     ld a, (fc_e7)
     jr _gfc_put7
@@ -722,12 +784,13 @@ _gfc_same_row:
     inc b
     jr _gfc_line
 _gfc_last:
-    ;; line 15: the gap below, region + tick when joined, black otherwise
+    ;; the gap below: fc_last when joined, black otherwise
+    ld a, (fc_w)
+    ld b, a
     ld a, (fc_down)
     or a
     jr nz, _gfc_last_joined
     xor a
-    ld b, #8
 _gfc_last_black:
     ld (hl), a
     inc hl
@@ -735,26 +798,11 @@ _gfc_last_black:
     pop bc
     ret
 _gfc_last_joined:
-    ld a, (fc_full)
-    ld (hl), a
-    inc hl
-    ld (hl), a
-    inc hl
-    ld (hl), a
-    inc hl
-    ld a, (fc_b3)
-    ld (hl), a
-    inc hl
-    ld a, (fc_b4)
-    ld (hl), a
-    inc hl
-    ld a, (fc_full)
-    ld (hl), a
-    inc hl
-    ld (hl), a
-    inc hl
-    ld a, (fc_b7)
-    ld (hl), a
+    ex de, hl
+    ld hl, #fc_last
+    ld c, b
+    ld b, #0
+    ldir
     pop bc
     ret
 
@@ -764,10 +812,10 @@ _gfc_last_joined:
 ;; X, cursor and hint blink did not show on yellow.
 fc_region_pens:
     .db PEN_TEAL, PEN_VIOLET, PEN_PINK, PEN_DARK_RED, PEN_ORANGE
-    .db PEN_OLIVE, PEN_SEA_GREEN, PEN_CYAN, PEN_RED
+    .db PEN_OLIVE, PEN_SEA_GREEN, PEN_CYAN, PEN_RED, PEN_LIME, PEN_PASTEL_BLUE
 fc_tick_pens:
     .db PEN_GREY, PEN_GREY, PEN_GREY, PEN_GREY, PEN_GREY
-    .db PEN_GREY, PEN_GREY, PEN_GREY, PEN_GREY
+    .db PEN_GREY, PEN_GREY, PEN_GREY, PEN_GREY, PEN_GREY, PEN_GREY
 
 _game_redraw_cell:
     ;; In: B=row, C=col. Redraws cell background + overlay
@@ -811,52 +859,45 @@ _grc_no_carry2:
     jr z, _grc_mark
     jr _grc_done
 _grc_cat:
-    ;; set sprite pos
-    ld a, c
-    sla a
-    sla a
-    sla a               ; X in bytes: 8 bytes per cell
-    ld hl, #board_x
-    add a, (hl)
-    ld (sprite_cat_desc + FWK_SPRITE_X), a
-    xor a
-    ld (sprite_cat_desc + FWK_SPRITE_X + 1), a
-    ld a, b
-    sla a
-    sla a
-    sla a
-    sla a               ; Y: 16 lines per cell
-    ld hl, #board_y
-    add a, (hl)
-    ld (sprite_cat_desc + FWK_SPRITE_Y), a
-    xor a
-    ld (sprite_cat_desc + FWK_SPRITE_Y + 1), a
     ld ix, #sprite_cat_desc
-    call fwk_sprite_draw_masked
-    jr _grc_done
+    jr _grc_sprite
 _grc_mark:
-    ld a, c
-    sla a
-    sla a
-    sla a               ; X in bytes: 8 bytes per cell
-    ld hl, #board_x
-    add a, (hl)
-    ld (sprite_mark_desc + FWK_SPRITE_X), a
-    xor a
-    ld (sprite_mark_desc + FWK_SPRITE_X + 1), a
-    ld a, b
-    sla a
-    sla a
-    sla a
-    sla a               ; Y: 16 lines per cell
-    ld hl, #board_y
-    add a, (hl)
-    ld (sprite_mark_desc + FWK_SPRITE_Y), a
-    xor a
-    ld (sprite_mark_desc + FWK_SPRITE_Y + 1), a
     ld ix, #sprite_mark_desc
+_grc_sprite:
+    ;; IX = sprite: at the cell (B, C), drawn with the cell size's pixels
+    call board_cell_xy            ; D = byte, E = line
+    ld FWK_SPRITE_X(ix), d
+    ld FWK_SPRITE_X + 1(ix), #0
+    ld FWK_SPRITE_Y(ix), e
+    ld FWK_SPRITE_Y + 1(ix), #0
     call fwk_sprite_draw_masked
 _grc_done:
+    ret
+
+;; ----------------------------------------------------------------------------
+;; _game_sprite_setup
+;;   The cat and X descriptors take the pixels and size of the board's cells:
+;;   16x16 (8 bytes x 16 lines) or 10x12 (5 bytes x 12 lines).
+;;   Modifies: AF, HL.
+;; ----------------------------------------------------------------------------
+_game_sprite_setup:
+    ld a, (board_cell_w)
+    cp #8
+    ld hl, #catdoku_cat_pixels
+    jr z, _gss_cat
+    ld hl, #catdoku_cat_small_pixels
+_gss_cat:
+    ld (sprite_cat_desc), hl
+    ld hl, #catdoku_mark_pixels
+    jr z, _gss_mark
+    ld hl, #catdoku_mark_small_pixels
+_gss_mark:
+    ld (sprite_mark_desc), hl
+    ld (sprite_cat_desc + FWK_SPRITE_WIDTH), a
+    ld (sprite_mark_desc + FWK_SPRITE_WIDTH), a
+    ld a, (board_cell_h)
+    ld (sprite_cat_desc + FWK_SPRITE_HEIGHT), a
+    ld (sprite_mark_desc + FWK_SPRITE_HEIGHT), a
     ret
 
 ;; Redraw the cell under the cursor (background + cat/mark), then the cursor.
@@ -870,6 +911,7 @@ _game_redraw_cursor_cell:
 
 _game_render_board:
     ;; Draw each cell as sprite, then overlay cat/mark if present
+    call _game_sprite_setup
     ld b, #0
 _grb_row_loop:
     ld a, (catdoku_n)
@@ -882,24 +924,13 @@ _grb_col_loop:
     jp z, _grb_next_row
     ;; Save row/col
     push bc
-    ;; Calculate screen X = board_x + col * 8
-    ld a, c
-    sla a
-    sla a
-    sla a               ; X in bytes: 8 bytes per cell
-    ld hl, #board_x
-    add a, (hl)
+    ;; Screen position of the cell
+    call board_cell_xy            ; D = byte, E = line
+    ld a, d
     ld (cell_pos), a
     xor a
     ld (cell_pos + 1), a
-    ;; Calculate screen Y = board_y + row * 8
-    ld a, b
-    sla a
-    sla a
-    sla a
-    sla a               ; Y: 16 lines per cell
-    ld hl, #board_y
-    add a, (hl)
+    ld a, e
     ld (cell_pos + 2), a
     xor a
     ld (cell_pos + 2 + 1), a
@@ -1126,24 +1157,25 @@ _game_move_keys:
 _game_render_cursor:
     ld a, #CURSOR_MARK_PEN
     call _game_cursor_marks
-    ld a, (cursor_col)
-    add a, a
-    add a, a
-    add a, a
-    ld hl, #board_x
-    add a, (hl)
-    add a, a                      ; pixels
-    add a, #1
-    ld (cursor_px), a
     ld a, (cursor_row)
-    add a, a
-    add a, a
-    add a, a
-    add a, a
-    ld hl, #board_y
-    add a, (hl)
-    add a, #1
+    ld b, a
+    ld a, (cursor_col)
+    ld c, a
+    call board_cell_xy            ; D = byte, E = line
+    ld a, d
+    add a, a                      ; pixels
+    inc a
+    ld (cursor_px), a
+    ld a, e
+    inc a
     ld (cursor_py), a
+    ld hl, #cursor_arms           ; the arms of the cell size
+    ld a, (board_cell_w)
+    cp #8
+    jr z, _grc_arms
+    ld hl, #cursor_arms_small
+_grc_arms:
+    ld (cursor_table), hl
     ;; shadow one pixel right and down first, then the arms on top
     ld a, #CURSOR_SHADOW_PEN
     ld (cursor_pen), a
@@ -1155,7 +1187,7 @@ _game_render_cursor:
     xor a
     ld (cursor_off), a
 _grc_pass:
-    ld hl, #cursor_arms
+    ld hl, (cursor_table)
 _grc_arm:
     ld a, (hl)
     cp #0xFF
@@ -1186,6 +1218,7 @@ _grc_arm:
 
 cursor_pen: .db 0
 cursor_off: .db 0
+cursor_table: .dw 0
 
 ;; ----------------------------------------------------------------------------
 ;; _game_cursor_marks
@@ -1197,49 +1230,41 @@ cursor_off: .db 0
 ;; ----------------------------------------------------------------------------
 _game_cursor_marks:
     ld (gcm_pen), a
-    ld a, (catdoku_n)
-    add a, a
-    add a, a
-    add a, a
-    add a, a
-    ld (gcm_size), a              ; board side in pixels
-    ;; rows: y = board_y + row*16 + 4
+    call _game_board_size
     ld a, (cursor_row)
-    add a, a
-    add a, a
-    add a, a
-    add a, a
-    ld hl, #board_y
-    add a, (hl)
-    add a, #4
+    ld b, a
+    ld a, (cursor_col)
+    ld c, a
+    call board_cell_xy            ; D = byte, E = line of the cursor cell
+    ;; rows: y = cell line + (h - 8) / 2, 8 lines
+    ld a, (board_cell_h)
+    sub #8
+    srl a
+    add a, e
     ld c, a
     ld a, (board_x)
     add a, a
     sub #3
     ld b, a                       ; left: x = board pixel x - 3
+    push de
     push bc
     ld de, #0x0108
     ld a, (gcm_pen)
     call ui_rect
     pop bc
-    ld a, (gcm_size)
+    ld a, (gbs_w)
     add a, #5
     add a, b
-    ld b, a                       ; right: x = board pixel x + size + 2
+    ld b, a                       ; right: x = board pixel x + width + 2
     ld de, #0x0108
     ld a, (gcm_pen)
     call ui_rect
-    ;; columns: x = board pixel x + col*16 + 4
-    ld a, (cursor_col)
-    add a, a
-    add a, a
-    add a, a
-    add a, a
-    ld b, a
-    ld a, (board_x)
-    add a, a
-    add a, b
-    add a, #4
+    pop de
+    ;; columns: x = 2 * cell byte + (2 * w - 8) / 2, 8 pixels
+    ld a, (board_cell_w)
+    sub #4
+    add a, d
+    add a, d
     ld b, a
     ld a, (board_y)
     sub #4
@@ -1249,10 +1274,10 @@ _game_cursor_marks:
     ld a, (gcm_pen)
     call ui_rect
     pop bc
-    ld a, (gcm_size)
+    ld a, (gbs_h)
     add a, #6
     add a, c
-    ld c, a                       ; bottom: lines board_y + size + 2 and + 3
+    ld c, a                       ; bottom: lines board_y + height + 2 and + 3
     ld de, #0x0802
     ld a, (gcm_pen)
     jp ui_rect
@@ -1266,6 +1291,14 @@ cursor_arms:
     .db 9, 0, 4, 1,   12, 0, 1, 4     ; top right
     .db 0, 12, 4, 1,  0, 9, 1, 4      ; bottom left
     .db 9, 12, 4, 1,  12, 9, 1, 4     ; bottom right
+    .db 0xFF;; The same for 10x12 cells (9x11 inside): arms of 3, corners at 0 and 6 / 8,
+;; so the shadow (one pixel right and down) stays inside the cell and never
+;; covers the gap ticks.
+cursor_arms_small:
+    .db 0, 0, 3, 1,   0, 0, 1, 3      ; top left
+    .db 4, 0, 3, 1,   6, 0, 1, 3      ; top right
+    .db 0, 8, 3, 1,   0, 6, 1, 3      ; bottom left
+    .db 4, 8, 3, 1,   6, 6, 1, 3      ; bottom right
     .db 0xFF
 
 ;; The corners sit inside the cell: redrawing it erases them. The marks
