@@ -30,7 +30,7 @@ Un segundo H lleva el selector a la casilla de la pista (la única libre, la X e
 ## Fin de partida
 - **Victoria**: con los n gatos colocados aparece "LEVEL COMPLETE!" con el tiempo y, debajo, "NEW BEST!" si es el primero o mejora el récord, o "BEST:n" con el récord que se mantiene. El nivel queda completado y, si el tiempo es mejor, se guarda en `CATDOKU.SAV`. RETURN juega el nivel siguiente (también al cruzar de dificultad; tras el último, vuelve a la selección) y ESC vuelve a la selección de nivel.
 - **Vida y gato equivocado**: cada partida empieza con 1 vida (cuadro LIVES; LIVES y TIME, del mismo ancho, van centrados como pareja en la parte superior). El primer gato en una casilla que no es de la solución gasta la vida: la casilla recibe una X y una ventana avisa ("NO CAT THERE", "0 LIVES LEFT"); el reloj se para hasta pulsar una tecla. El segundo termina la partida ("NO CAT THERE", "GAME OVER").
-- **Tiempo**: cada dificultad tiene su límite (EASY 1000 s, MEDIUM 1500, HARD 2000, EXPERT 3000; `game_time_limits` en `game.s`). Al alcanzarlo la partida termina ("TIME UP"). El reloj muestra hasta 4 cifras.
+- **Tiempo**: cada dificultad tiene su límite (EASY 1000 s, MEDIUM 1500, HARD 2000, EXPERT 3000, MASTER 4000; `game_time_limits` en `game.s`). Al alcanzarlo la partida termina ("TIME UP"). El reloj muestra hasta 4 cifras.
 
 Cada nivel tiene una única solución que se obtiene por deducción, sin adivinar (ver `catdoku/doc/compendio-catdoku.md`).
 
@@ -43,14 +43,14 @@ NEW GAME, CONTINUE, RULES (pantalla de reglas), AUTO MARK y MUSIC.
 Solo se guarda una partida: la de la última salida con ESC. Se borra al completar o perder ese nivel, al agotarse su tiempo y con NEW GAME.
 
 ## Tablero
-Cada casilla mide 16x16 píxeles: 15x15 del color de su región y 1 de separación. Entre casillas de la misma región la separación toma el color de la región con una pintita gris de 2 píxeles en el centro; entre regiones distintas es negra. El cursor son cuatro esquinas blancas con sombra negra dentro de la casilla, y cuatro marcas amarillas fuera del tablero señalan su fila y su columna. Un marco naranja rodea el tablero.
+Hasta 9x9 cada casilla mide 16x16 píxeles (8 bytes x 16 líneas): 15x15 del color de su región y 1 de separación. En MASTER (10x10 y 11x11) mide 10x12 (5 bytes x 12 líneas, `CELL_SMALL_N`), así que el 11x11 cabe y la casilla se ve más cuadrada (en modo 0 los píxeles son más anchos que altos); el gato y la X tienen su versión de 10x12 y el cursor, sus marcas y el marco se adaptan. `board_cell_xy` da la posición de cada casilla. Entre casillas de la misma región la separación toma el color de la región con una pintita gris de 2 píxeles en el centro; entre regiones distintas es negra. El cursor son cuatro esquinas blancas con sombra negra dentro de la casilla, y cuatro marcas amarillas fuera del tablero señalan su fila y su columna. Un marco naranja rodea el tablero.
 
 ## Gráficos
 Las pantallas siguen `docs/maqueta.png` (menú, selección de nivel y partida), que está dibujada a doble tamaño sobre la rejilla del CPC: cada pantalla son 156x196 píxeles de modo 0 y 13 colores del CPC. Las diferencias buscadas son ":" donde la maqueta escribe "=" y la región amarilla del tablero, que pasa a violeta (tinta 13) porque sobre amarillo no se distinguían la X, el cursor ni el parpadeo de la pista; el amarillo sigue en textos y cajas. Reglas, confirmación de NEW GAME, nivel completado, tiempo agotado, partida perdida y guardado usan el mismo marco, las mismas cajas y la misma franja de ayuda.
 
 - `assets/src/ui_menu.png`, `ui_levels.png`, `ui_game.png`, `ui_plain.png`: fondos de 160x200 sacados de la maqueta, sin lo que dibuja el código (cajas de opciones, dificultad, BEST, cuadros LIVES y TIME, textos con ":", tablero). Se guardan como volcados de pantalla comprimidos con ZX7B (1,3 KB los cuatro) y se descomprimen directamente en la memoria de vídeo.
 - `assets/src/font.png`: la fuente de la maqueta, 3x6 píxeles por carácter (ASCII 32..95). V, ":", "!" y "?" no salen en la maqueta y están dibujados en el mismo estilo.
-- `assets/src/sprites.png`: gato y X de 16x16.
+- `assets/src/sprites.png`: gato y X de 16x16. `assets/src/sprites_small.png`: los mismos de 10x12, para MASTER.
 - `assets/palette.json`: la paleta, copiada también en `main.s` (colores hardware) y en `save.s` (colores firmware mientras AMSDOS escribe); una prueba comprueba que coinciden.
 - `ui.s`: fondos, rectángulos y cajas con precisión de píxel, texto con la fuente 3x6 (y a doble altura, 3x12, con `ui_text_big` / `ui_text_in_big`: cada fila dos veces) y la franja de ayuda. Los títulos en caja (RULES, LEVEL COMPLETE!, TIME UP, ERASE ALL PROGRESS?) van a doble altura.
 
@@ -89,11 +89,11 @@ glasnost test      # integridad del proyecto y compilación
 python3 -m unittest discover -s tests -v
 ```
 
-Las pruebas con emulador se saltan si no encuentran BluePixel. Por defecto lo buscan junto a GlasnostFWK (`../BluePixel`); también aceptan `GLASNOST_ROOT`, `BLUEPIXEL_HEADLESS` y `BLUEPIXEL_ROMS`. El proyecto debe estar en una carpeta llamada `catdoku`, porque `glasnost build` lo exige. Con `CATDOKU_SLOW=1` también se regeneran los 160 niveles y se comparan con los del repositorio (algo más de un minuto).
+Las pruebas con emulador se saltan si no encuentran BluePixel. Por defecto lo buscan junto a GlasnostFWK (`../BluePixel`); también aceptan `GLASNOST_ROOT`, `BLUEPIXEL_HEADLESS` y `BLUEPIXEL_ROMS`. El proyecto debe estar en una carpeta llamada `catdoku`, porque `glasnost build` lo exige. Con `CATDOKU_SLOW=1` también se regeneran los 200 niveles y se comparan con los del repositorio (unos 20 minutos en 6 núcleos, casi todo MASTER 11x11).
 
 ## Niveles
-160 niveles pregenerados: 40 por dificultad. EASY son 20 de 5x5 y luego 20 de 6x6; MEDIUM 7x7, HARD 8x8 y EXPERT 9x9.
-El progreso se guarda en `CATDOKU.SAV` en el DSK (versión 5: cabecera con las opciones AUTO MARK y MUSIC, partida guardada de 86 bytes con sus vidas y pistas usadas, y un registro de 5 bytes por nivel completado). Los ficheros de las versiones 2 a 4 numeraban 200 niveles: al cargarlos, los niveles que siguen en el juego conservan su récord con su nuevo número y los 40 que salieron se olvidan (también la partida guardada si era de uno de ellos). Un fichero de la versión 3 conserva su partida guardada, que recibe 1 vida y 0 pistas. Uno de la versión 1 (los niveles anteriores a esta curva) pierde los niveles completados y los tiempos, porque se refieren a otros tableros, y conserva AUTO MARK.
+200 niveles pregenerados: 40 por dificultad. EASY son 20 de 5x5 y luego 20 de 6x6; MEDIUM 7x7, HARD 8x8 y EXPERT 9x9; MASTER 20 de 10x10 y luego 20 de 11x11. Las regiones 10 y 11 de los 11x11 usan las tintas 14 (verde lima) y 15 (azul pastel).
+El progreso se guarda en `CATDOKU.SAV` en el DSK (versión 6: cabecera con las opciones AUTO MARK y MUSIC, partida guardada de 126 bytes, con hasta 121 casillas, sus vidas y pistas usadas, y un registro de 5 bytes por nivel completado). Un fichero de la versión 5 (81 casillas) se pasa a la nueva disposición al cargarlo, sin perder nada. Los ficheros de las versiones 2 a 4 numeraban 200 niveles: al cargarlos, los niveles que siguen en el juego conservan su récord con su nuevo número y los 40 que salieron se olvidan (también la partida guardada si era de uno de ellos). Un fichero de la versión 3 conserva su partida guardada, que recibe 1 vida y 0 pistas. Uno de la versión 1 (los niveles anteriores a esta curva) pierde los niveles completados y los tiempos, porque se refieren a otros tableros, y conserva AUTO MARK.
 
 Técnica más difícil que necesita cada nivel (T1 casillas forzadas, T2 y T3 palomar con una o con dos o tres unidades, T4 probar y descartar):
 
@@ -104,8 +104,12 @@ Técnica más difícil que necesita cada nivel (T1 casillas forzadas, T2 y T3 pa
 | MEDIUM | 7x7 | T3 | 0 |
 | HARD | 8x8 | T4 | 1-10 |
 | EXPERT | 9x9 | T4 | 11 o más |
+| MASTER (niveles 1-20) | 10x10 | T4 | 11 o más |
+| MASTER (niveles 21-40) | 11x11 | T4 | 11 o más |
 
-El generador produce 40 tableros de cada tamaño y los ordena de más fácil a más difícil (primero por usos de T4, luego por técnica y luego por número de pasos). De los de 5x5 y 6x6 se queda uno de cada dos (`KEEP_HALF`), así que EASY conserva la curva entera de cada tamaño.
+El generador produce 40 tableros de cada tamaño y los ordena de más fácil a más difícil (primero por usos de T4, luego por técnica y luego por número de pasos). De los de 5x5 y 6x6 se queda uno de cada dos (`KEEP_HALF`), así que EASY conserva la curva entera de cada tamaño. MASTER genera 20 de cada tamaño.
+
+El generador de referencia sortea particiones y se queda con la primera de solución única; desde 10x10 eso casi nunca ocurre (ninguna de 400 en las pruebas). Para MASTER el script repara la partición (`repair_partition`): mientras haya una segunda solución, una casilla que esa solución usa (y la buena no) pasa a una región vecina, lo que la rompe; si ninguna casilla puede moverse, empieza con otra partición. Todo con semillas fijas, así que el resultado sigue siendo reproducible.
 
 `generated/catdoku_levels.s` se genera con `scripts/gen_catdoku_levels.py`. Ese script importa `catdoku/doc/generador_catdoku.py`, la implementación de referencia del compendio, acepta cada tablero con las bandas de la tabla (`BANDS`) en lugar de las del compendio, usa semillas fijas y comprime cada nivel con `zx7b`. El resultado es reproducible (algo más de un minuto):
 

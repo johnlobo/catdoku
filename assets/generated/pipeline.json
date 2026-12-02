@@ -1,12 +1,13 @@
 {
-  "hash": "e8f9d3b4ee28500e476dac765118e98c4f53e0497c35612d83a41e4aa3750596",
+  "hash": "ed1e8d21c528752b91524a233d5eecd3ef8b5c20deecba77cb35d5de80a77419",
   "outputs": {
     "generated/assets.inc": "5f56291674c5e17f6643d3fd19f9be94aff0f4e5a2ef9b0ac28876d492879710",
-    "generated/assets.s": "0bf5b15f87c34e919c99e548dcda2450a9221c423aad4068ff722ed44ccb2564"
+    "generated/assets.s": "65c7715a3ea5ba20105d0060ca1c68cdcba94ea2ec5a1f1a4844a571deb54a29"
   },
   "sources": {
-    "palette.json": "631053ce4d0796e45b84dc5c2b205a5cb0303c913f16a50f3d41c91f657aa4eb",
-    "src/sprites.png": "2de9bc2f2cc7aca754fd708dab69743d9663c58609d8e4607e5b56a7edfc7af4"
+    "palette.json": "e8566e4388a3edd77536a483c846ccc6efa480cdc0dbc730c5ca3e4cb3d48d0c",
+    "src/sprites.png": "2de9bc2f2cc7aca754fd708dab69743d9663c58609d8e4607e5b56a7edfc7af4",
+    "src/sprites_small.png": "e3704771a429eb0a648602a25368f7a0a5aa3eabec5deb9200668804f9ca71b7"
   },
   "version": 1
 }

@@ -5,7 +5,7 @@
 .include "video/sprite.inc"
 .include "resources/disk.inc"
 .globl fwk_project_init, fwk_system_wait_frame, fwk_system_frame_count
-.globl catdoku_palette, catdoku_cat_pixels, catdoku_mark_pixels
+.globl catdoku_palette, catdoku_cat_pixels, catdoku_mark_pixels, catdoku_cat_small_pixels, catdoku_mark_small_pixels
 .globl ui_show_background, ui_rect, ui_box, ui_pattern, ui_pattern_big, ui_text, ui_text_big, ui_text_in, ui_text_in_big, ui_help, ui_help_centred, ui_pen_byte
 .globl ui_bg_table, ui_font
 .globl catdoku_sprites
@@ -19,6 +19,7 @@
 .globl fwk_audio_init_music, fwk_audio_init_sfx, fwk_audio_start, fwk_audio_stop, fwk_audio_play_sfx
 .globl audio_songStart, audio_sfxSoundEffects, catdoku_silence
 .globl fwk_audio_active, music_init, music_toggle, music_check_key, menu_draw_item, save_get_music, save_toggle_music, cpct_isKeyPressed_asm
+.globl board_cell_w, board_cell_h, board_cell_xy, board_mul, board_x, board_y
 .globl board_load_level, board_get_cell, board_set_cell, board_check_win, board_get_hint, board_get_mark
 .globl menu_update, level_select_update, rules_update, confirm_new_update, game_update, game_draw_number_at, game_format_number, game_seconds_buf, game_prev_best, game_new_best, game_lives, game_hints_used, current_level_id, level_select_diff, level_select_item, menu_dirty, menu_title_box, menu_text_centred
 .globl str_game_time
@@ -120,9 +121,9 @@ INPUT_BACK = 0x80
 ;; ---- Cursor key repeat (frames, 50 per second) ----
 
 ;; ---- CATDOKU.SAV: the unfinished game (save.s) ----
-SAVE_RESUME_OFFSET = 8            ; level id (0xFF none), seconds (2), 81 cells, lives, hints
-SAVE_RESUME_LIVES = 84            ; offsets inside the unfinished game
-SAVE_RESUME_HINTS = 85
+SAVE_RESUME_OFFSET = 8            ; level id (0xFF none), seconds (2), 121 cells, lives, hints
+SAVE_RESUME_LIVES = 124           ; offsets inside the unfinished game (3 + CATDOKU_MAX_CELLS)
+SAVE_RESUME_HINTS = 125
 
 ;; ---- Hints (hint.s, tests/hint_model.py) ----
 HINT_NONE = 0
@@ -141,14 +142,20 @@ CELL_CAT = 1
 CELL_MARK = 2
 
 ;; ---- Board constants ----
-CATDOKU_MAX_N = 9
-CATDOKU_MAX_CATS = 9
-CATDOKU_MAX_CELLS = 81
-;; EASY (20 boards 5x5, then 20 6x6), MEDIUM 7x7, HARD 8x8, EXPERT 9x9
-CATDOKU_NUM_LEVELS = 160
-CATDOKU_DIFFICULTIES = 4
+CATDOKU_MAX_N = 11
+CATDOKU_MAX_CATS = 11
+CATDOKU_MAX_CELLS = 121           ; CATDOKU_MAX_N * CATDOKU_MAX_N
+;; hint.s units: rows, columns, regions, CATDOKU_MAX_N each (unit = MAX_N * family + item)
+CELL_SMALL_N = 10                 ; from this size cells are 10x12 pixels (5 bytes), else 16x16
+HINT_UNITS = 33                   ; 3 * CATDOKU_MAX_N
+HINT_UNITS_2 = 22                 ; 2 * CATDOKU_MAX_N: first region unit
+HINT_UNIT_TABLES = 66             ; h_has + h_cnt
+HINT_MASK_SIZE = 88               ; 4 pairs * CATDOKU_MAX_N items * 2 bytes
+;; EASY (20 boards 5x5, then 20 6x6), MEDIUM 7x7, HARD 8x8, EXPERT 9x9,
+;; MASTER (20 boards 10x10, then 20 11x11)
+CATDOKU_NUM_LEVELS = 200
+CATDOKU_DIFFICULTIES = 5
 CATDOKU_LEVELS_PER_DIFF = 40      ; CATDOKU_NUM_LEVELS / CATDOKU_DIFFICULTIES
-CATDOKU_DECOMP_BUFFER_SIZE = 128
 
 ;; ---- Board geometry ----
 ;; Cell (r,c) starts at byte board_x + 8c, line board_y + 16r: 15x15 pixels of
@@ -170,6 +177,8 @@ PEN_CYAN = 10
 PEN_RED = 11
 PEN_WHITE = 12
 PEN_VIOLET = 13                   ; region 1 (game.s, fc_region_pens)
+PEN_LIME = 14                     ; region 9 (11x11 boards)
+PEN_PASTEL_BLUE = 15              ; region 10 (11x11 boards)
 MV_TITLE_Y = 60                   ; victory screen: title box (21 lines)
 MV_TIME_Y = 96                    ; "TIME:n" centred
 MV_BEST_Y = 108                   ; "BEST:n" or "NEW BEST!"

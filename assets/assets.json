@@ -12,6 +12,16 @@
         "catdoku_cat_pixels",
         "catdoku_mark_pixels"
       ]
+    },
+    {
+      "source": "src/sprites_small.png",
+      "width": 10,
+      "height": 12,
+      "symbol": "catdoku_sprites_small",
+      "tiles": [
+        "catdoku_cat_small_pixels",
+        "catdoku_mark_small_pixels"
+      ]
     }
   ]
 }

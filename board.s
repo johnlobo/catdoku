@@ -11,6 +11,8 @@
 ;; ---- Data area ----
 .area _DATA
 board_x:: .db 31                 ; screen byte of column 0 (board_load_level)
+board_cell_w:: .db 8              ; cell width in bytes: 8 (16 px), 5 (10 px) from CELL_SMALL_N
+board_cell_h:: .db 16             ; cell height in lines: 16, or 12
 board_y:: .db 81                 ; screen line of row 0
 
 ;; Board state (mutable, one level at a time)
@@ -19,10 +21,10 @@ catdoku_num_colours:: .db 0        ; number of colours/regions
 catdoku_num_cats::  .db 0          ; number of cats = n
 catdoku_found_cnt:: .db 0          ; cats found so far
 
-catdoku_grid::      .ds 81         ; n*n bytes: region index per cell
-catdoku_cats::      .ds 18         ; num_cats * 2: (row, col) pairs (solution)
+catdoku_grid::      .ds CATDOKU_MAX_CELLS ; n*n bytes: region index per cell
+catdoku_cats::      .ds 2 * CATDOKU_MAX_N ; num_cats * 2: (row, col) pairs (solution)
 catdoku_found::     .ds 13         ; bitmask: 1 = found, 0 = not found (max 104 bits)
-catdoku_marks::     .ds 81         ; 0=empty, 1=cat, 2=mark (X)
+catdoku_marks::     .ds CATDOKU_MAX_CELLS ; 0=empty, 1=cat, 2=mark (X)
 
 ;; Decompression buffer
 
@@ -203,7 +205,7 @@ board_load_level::
     ld c, a
     ;; Actually, let's just copy n*n bytes sequentially
     pop bc
-    ;; BC = n*n (we'll trust n*n < 81)
+    ;; BC = n*n (at most CATDOKU_MAX_CELLS)
     ld a, (catdoku_n)
     ;; compute n*n
     ld b, a
@@ -318,29 +320,90 @@ _bl_clear_found:
 
     ;; Reset marks
     ld hl, #catdoku_marks
-    ld b, #81
+    ld b, #CATDOKU_MAX_CELLS
 _bl_clear_marks:
     xor a
     ld (hl), a
     inc hl
     djnz _bl_clear_marks
 
-    ;; Centre the board: n cells of 16x16 pixels (8 bytes). For n = 9 it sits
-    ;; where the design puts it (x 8, y 30). board_x = 40 - 4n (bytes),
-    ;; board_y = 102 - 8n.
+    ;; Cell size: 16x16 pixels (8 bytes x 16 lines) up to 9x9, 10x12 (5 bytes x
+    ;; 12 lines) from CELL_SMALL_N on, so 11x11 fits and the cells look
+    ;; squarer (Mode 0 pixels are wider than tall).
     ld a, (catdoku_n)
-    add a, a
-    add a, a
-    ld b, a                       ; B = 4n
-    ld a, #40
+    cp #CELL_SMALL_N
+    ld bc, #0x0810                ; B = 8 bytes, C = 16 lines
+    jr c, _bl_cell
+    ld bc, #0x050C                ; 5 bytes, 12 lines
+_bl_cell:
+    ld a, b
+    ld (board_cell_w), a
+    ld a, c
+    ld (board_cell_h), a
+    ;; Centre the board: board_x = (80 - n * w) / 2 bytes, board_y =
+    ;; 102 - n * h / 2 lines. For n = 9 it sits where the design puts it
+    ;; (x 8, y 30).
+    ld a, (catdoku_n)
+    ld b, a
+    ld a, (board_cell_w)
+    call board_mul                ; A = n * w
+    ld b, a
+    ld a, #80
     sub b
+    srl a
     ld (board_x), a
+    ld a, (catdoku_n)
+    ld b, a
+    ld a, (board_cell_h)
+    call board_mul                ; A = n * h
+    srl a
+    ld b, a
     ld a, #102
-    sub b
     sub b
     ld (board_y), a
 
     pop af
+    ret
+
+;; ----------------------------------------------------------------------------
+;; board_mul
+;;   In: A, B (A * B < 256). Out: A = A * B. Modifies: AF, B.
+;; board_cell_xy
+;;   In: B = row, C = column. Out: D = first byte (board_x + column * w),
+;;   E = first line (board_y + row * h). Preserves BC, HL.
+;; ----------------------------------------------------------------------------
+board_mul::
+    push de
+    ld e, a
+    xor a
+    inc b
+_bm_loop:
+    dec b
+    jr z, _bm_done
+    add a, e
+    jr _bm_loop
+_bm_done:
+    pop de
+    ret
+
+board_cell_xy::
+    push hl
+    push bc
+    push bc
+    ld a, (board_cell_w)
+    ld b, c
+    call board_mul
+    ld hl, #board_x
+    add a, (hl)
+    ld d, a
+    pop bc
+    ld a, (board_cell_h)
+    call board_mul                ; B = row
+    ld hl, #board_y
+    add a, (hl)
+    ld e, a
+    pop bc
+    pop hl
     ret
 
 ;; ----------------------------------------------------------------------------

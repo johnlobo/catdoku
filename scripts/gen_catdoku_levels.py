@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the 160 Catdoku levels (40 per difficulty; EASY is 20 5x5 + 20 6x6) as a ZX7B-compressed .s file.
+"""Generate the 200 Catdoku levels (40 per difficulty; EASY is 20 5x5 + 20 6x6, MASTER 20 10x10 + 20 11x11) as a ZX7B-compressed .s file.
 
 The puzzles come from catdoku/doc/generador_catdoku.py (the reference
 implementation of catdoku/doc/compendio-catdoku.md), imported as a module, with
@@ -61,6 +61,8 @@ DIFFICULTIES = [
     (3, 7, 40),   # Medio
     (4, 8, 40),   # Difícil
     (5, 9, 40),   # Experto
+    (6, 10, 20),  # MASTER, first half: 10x10
+    (7, 11, 20),  # MASTER, second half: 11x11
 ]
 
 # Catdoku difficulty curve. tier = (lowest, highest) technique the board needs at
@@ -73,7 +75,17 @@ BANDS = {
     3: dict(tier=(3, 3), t4=(0, 0),   pasos=(0.00, 1.00)),   # Medio 7x7: no trial
     4: dict(tier=(4, 4), t4=(1, 10),  pasos=(0.30, 1.00)),   # Difícil 8x8
     5: dict(tier=(4, 4), t4=(11, 99), pasos=(0.50, 1.00)),   # Experto 9x9
+    6: dict(tier=(4, 4), t4=(11, 999), pasos=(0.00, 1.00)),  # MASTER 10x10
+    7: dict(tier=(4, 4), t4=(11, 999), pasos=(0.00, 1.00)),  # MASTER 11x11
 }
+# The reference generator draws random partitions and keeps a uniquely
+# solvable one: from 10x10 up that almost never happens (0 of 400 in tests).
+# MASTER boards use repair instead (generate_large): while the partition has a
+# second solution, a cell that solution uses (and the intended one does not)
+# moves to a neighbouring region, which breaks it.
+LARGE = {6, 7}
+LARGE_ATTEMPTS = 20000            # partitions tried per level (deterministic)
+LARGE_MOVES = 200                 # repairs per partition
 RETRIES = 20                     # seeds tried per level before giving up
 # The game's EASY difficulty is the first two generated groups, each halved
 # (levels 1, 3, 5... of the sorted list): 20 boards 5x5, then 20 boards 6x6.
@@ -97,10 +109,59 @@ def fits(m, nivel, n):
             and band["pasos"][0] <= m.pasos / (m.n * m.n) <= band["pasos"][1])
 
 
+def repair_partition(gen, n, rng):
+    """A uniquely solvable partition of a random solution, or None."""
+    sol = gen.generar_solucion(n, rng)
+    reg = gen.particion_bosque(n, sol, rng)
+    if not gen._validar_estructura(n, reg, sol):
+        return None
+    intended = {(sol[c], c) for c in range(n)}
+    for _ in range(LARGE_MOVES):
+        others = [s for s in gen.enumerar_soluciones(n, reg, limite=2) if set(s) != intended]
+        if not others:
+            break
+        cells = [(r, c) for r, c in others[0] if (r, c) not in intended]
+        rng.shuffle(cells)
+        for r, c in cells:
+            region = reg[r][c]
+            rest = gen._celdas_de(n, reg, region) - {(r, c)}
+            targets = sorted({reg[rr][cc] for rr, cc in gen.vecinos4(r, c, n)} - {region})
+            if len(rest) < 2 or not targets or not gen.conectada(rest, n):
+                continue
+            reg[r][c] = rng.choice(targets)
+            break
+        else:
+            return None                           # no cell can move: start again
+    else:
+        return None
+    sizes = [len(gen._celdas_de(n, reg, k)) for k in range(n)]
+    if min(sizes) < 2 or max(sizes) > gen.TOPE_REGION * n:
+        return None
+    if not gen._validar_estructura(n, reg, sol) or gen.contar_soluciones(n, reg, limite=2) != 1:
+        return None
+    return reg, sol
+
+
+def generate_large(gen, difficulty, n, seed):
+    rng = random.Random(seed)
+    gen.NIVELES.setdefault(difficulty, dict(nombre="MASTER", n=(n, n), tier=(4, 4), pasos=(0.0, 1.0)))
+    for attempt in range(1, LARGE_ATTEMPTS + 1):
+        found = repair_partition(gen, n, rng)
+        if found is None:
+            continue
+        reg, sol = found
+        m = gen.medir(n, reg, sol, difficulty)
+        if fits(m, difficulty, n):
+            return gen.empaquetar(n, reg, sol, difficulty, m, attempt)
+    raise RuntimeError(f"no board for difficulty {difficulty} (n={n}) from seed {seed}")
+
+
 def generate_level(job):
     """One board for (difficulty, n, seed); other seeds derived from it if that one fails."""
     difficulty, n, seed = job
     gen = load_generator()
+    if difficulty in LARGE:
+        return generate_large(gen, difficulty, n, seed)
     gen.encaja = lambda m, nivel: fits(m, nivel, n)   # catdoku bands, same search
     for retry in range(RETRIES):
         try:
@@ -225,7 +286,8 @@ def main():
         f.write(";; Do not edit manually.\n\n")
         f.write(".module catdoku_levels\n\n")
         f.write(".area _DATA\n")
-        f.write("catdoku_decomp_buffer:: .ds 128    ;; decompression buffer\n\n")
+        buffer = (max(unpacked for _, _, unpacked in entries) + 15) // 16 * 16
+        f.write(f"catdoku_decomp_buffer:: .ds {buffer}    ;; decompression buffer (largest level)\n\n")
         f.write(".area _CODE\n\n")
         f.write(".globl catdoku_decomp_buffer, catdoku_level_table, catdoku_levels_packed\n\n")
         f.write(f";; Level table: {len(entries)} entries x 6 bytes (offset, packed_size, unpacked_size)\n")
@@ -238,7 +300,7 @@ def main():
         f.write(bytes_to_db(bytes(packed_data)))
         f.write("\n\n")
         f.write(f"CATDOKU_NUM_LEVELS .equ {len(entries)}\n")
-        f.write("CATDOKU_DECOMP_BUFFER_SIZE .equ 128\n")
+        f.write(f"CATDOKU_DECOMP_BUFFER_SIZE .equ {buffer}\n")
     
     with open(output_path) as f:
         text = f.read()

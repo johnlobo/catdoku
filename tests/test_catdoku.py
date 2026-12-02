@@ -44,8 +44,10 @@ STATE_MENU, STATE_LEVEL_SELECT, STATE_RULES, STATE_CONFIRM_NEW = 0, 1, 7, 8
 PEN_BLACK, PEN_YELLOW, PEN_DARK_RED, PEN_ORANGE, PEN_SEA_GREEN, PEN_WHITE = 0, 4, 6, 7, 9, 12
 MENU_CONTINUE, MENU_RULES, MENU_AUTO_MARK = 1, 2, 3
 SAVE_FLAG_AUTO_MARK = 0x80
-SAVE_RESUME, SAVE_ENTRIES = 8, 94                 # CATDOKU.SAV version 4 (save.s)
-SAVE_RESUME_LIVES, SAVE_RESUME_HINTS = 84, 85     # inside the unfinished game
+SAVE_RESUME, SAVE_ENTRIES = 8, 134                # CATDOKU.SAV version 6 (save.s)
+SAVE_RESUME_LIVES, SAVE_RESUME_HINTS = 124, 125   # inside the unfinished game
+SAVE_ENTRIES_V5, SAVE_LIVES_V5 = 94, 92           # versions 4 and 5 (81 cells)
+HINT_MAX_FRAMES = 110                             # 2.2 s: the slowest hint on 11x11 takes 100
 
 
 def common_constant(name: str) -> int:
@@ -64,11 +66,12 @@ class HostChecks(unittest.TestCase):
     def test_level_table_is_consistent(self):
         text = (PROJECT / "generated" / "catdoku_levels.s").read_text()
         entries = [tuple(map(int, m)) for m in re.findall(r"^\s+\.dw (\d+), (\d+), (\d+)$", text, re.M)]
-        self.assertEqual(len(entries), 160)
+        self.assertEqual(len(entries), 200)
         offset = 0
         for index, (start, packed, unpacked) in enumerate(entries):
             self.assertEqual(start, offset, f"level {index} does not follow the previous one")
-            n = (5, 6)[index // 20] if index < 40 else 6 + index // 40   # EASY: 20 5x5, 20 6x6
+            # EASY: 20 5x5, 20 6x6; MEDIUM 7, HARD 8, EXPERT 9; MASTER: 20 10x10, 20 11x11
+            n = (5, 6)[index // 20] if index < 40 else 6 + index // 40 if index < 160 else 10 + (index - 160) // 20
             self.assertEqual(unpacked, 6 + n * n + 2 * n, f"level {index}: header + grid + cats")
             offset += packed
         packed_bytes = sum(len(re.findall(r"0x[0-9A-F]{2}", line))
@@ -259,61 +262,123 @@ class Emulator(unittest.TestCase):
                 self.tap(emu, key)
         self.assertEqual(board(), before, "moving the cursor around changed the board")
 
+    def geometry(self, emu):
+        """n, first byte and line of the board, cell width in bytes and height in lines."""
+        return (self.byte(emu, "catdoku_n"), self.byte(emu, "board_x"), self.byte(emu, "board_y"),
+                self.byte(emu, "board_cell_w"), self.byte(emu, "board_cell_h"))
+
     def test_the_cursor_has_a_black_shadow_down_and_right(self):
-        emu = self.boot()
-        self.open_level(emu)
-        self.tap(emu, "right", 40)         # cell (0, 1): the shadow must follow the cursor
-        bx, by = self.byte(emu, "board_x"), self.byte(emu, "board_y")
-        px, py = 2 * (bx + 8) + 1, by + 1  # top-left pixel of the corners
-        white, black = common_constant("PEN_WHITE"), common_constant("PEN_BLACK")
-        screen = self.pens(emu)
-        arms = [(0, 0, 4, 1), (0, 0, 1, 4), (9, 0, 4, 1), (12, 0, 1, 4),
-                (0, 12, 4, 1), (0, 9, 1, 4), (9, 12, 4, 1), (12, 9, 1, 4)]
-        lit = {(px + dx + i, py + dy + j) for dx, dy, w, h in arms for i in range(w) for j in range(h)}
-        shadow = {(x + 1, y + 1) for x, y in lit} - lit
-        self.assertEqual({screen[y][x] for x, y in lit}, {white})
-        self.assertEqual({screen[y][x] for x, y in shadow}, {black})
+        big = [(0, 0, 4, 1), (0, 0, 1, 4), (9, 0, 4, 1), (12, 0, 1, 4),
+               (0, 12, 4, 1), (0, 9, 1, 4), (9, 12, 4, 1), (12, 9, 1, 4)]
+        small = [(0, 0, 3, 1), (0, 0, 1, 3), (4, 0, 3, 1), (6, 0, 1, 3),
+                 (0, 8, 3, 1), (0, 6, 1, 3), (4, 8, 3, 1), (6, 6, 1, 3)]
+        for difficulty, item in ((0, 0), (4, 20)):                         # 5x5 and 11x11
+            emu = self.boot()
+            self.open_level(emu, difficulty, item)
+            self.tap(emu, "right", 40)     # cell (0, 1): the shadow must follow the cursor
+            n, bx, by, cw, ch = self.geometry(emu)
+            px, py = 2 * (bx + cw) + 1, by + 1     # top-left pixel of the corners
+            white, black = common_constant("PEN_WHITE"), common_constant("PEN_BLACK")
+            screen = self.pens(emu)
+            arms = big if cw == 8 else small
+            lit = {(px + dx + i, py + dy + j) for dx, dy, w, h in arms for i in range(w) for j in range(h)}
+            shadow = {(x + 1, y + 1) for x, y in lit} - lit
+            self.assertEqual({screen[y][x] for x, y in lit}, {white}, f"n={n}")
+            self.assertEqual({screen[y][x] for x, y in shadow}, {black}, f"n={n}")
+            inside = {(2 * (bx + cw) + i, by + j) for i in range(2 * cw - 1) for j in range(ch - 1)}
+            self.assertLessEqual(lit | shadow, inside, f"n={n}: the corners leave the cell (gap ticks)")
 
     def test_cell_ticks_are_grey(self):
-        emu = self.boot()
-        self.open_level(emu, 3)            # 9x9: all nine regions
-        n, bx, by = self.byte(emu, "catdoku_n"), self.byte(emu, "board_x"), self.byte(emu, "board_y")
-        grey, blue = common_constant("PEN_GREY"), common_constant("PEN_DARK_BLUE")
-        screen = self.pens(emu)
-        seen = {}
-        for y in range(by, by + 16 * n):
-            for x in range(2 * bx, 2 * bx + 16 * n):
-                if screen[y][x] in (grey, blue):
-                    left = x - 1               # ticks are 1 or 2 pixels wide: its region is to the left
-                    while screen[y][left] in (grey, blue):
-                        left -= 1
-                    region = screen[y][left]
-                    seen.setdefault(region, set()).add(screen[y][x])
-        self.assertEqual(len(seen), 9, seen)
-        for region, ticks in seen.items():
-            self.assertEqual(ticks, {grey}, f"region pen {region}")
+        for difficulty, item, regions in ((3, 0, 9), (4, 20, 11)):         # 9x9 and 11x11
+            emu = self.boot()
+            self.open_level(emu, difficulty, item)
+            n, bx, by, cw, ch = self.geometry(emu)
+            grey, blue = common_constant("PEN_GREY"), common_constant("PEN_DARK_BLUE")
+            screen = self.pens(emu)
+            seen = {}
+            for y in range(by, by + ch * n):
+                for x in range(2 * bx, 2 * bx + 2 * cw * n):
+                    if screen[y][x] in (grey, blue):
+                        left = x - 1           # ticks are 1 or 2 pixels wide: its region is to the left
+                        while screen[y][left] in (grey, blue):
+                            left -= 1
+                        region = screen[y][left]
+                        seen.setdefault(region, set()).add(screen[y][x])
+            self.assertEqual(len(seen), regions, seen)
+            for region, ticks in seen.items():
+                self.assertEqual(ticks, {grey}, f"n={n} region pen {region}")
+            # Exactly where: between two cells of one region, the 2-pixel tick in
+            # the middle of the gap (16x16: pixels 7-8 / lines 7-8; 10x12: 4-5 / 5-6).
+            grid = emu.read("catdoku_grid", n * n)
+            mid_x, mid_y = cw - 1, ch // 2 - 1
+            for r in range(n):
+                for c in range(n):
+                    x0, y0 = 2 * (bx + cw * c), by + ch * r
+                    if c + 1 < n and grid[r * n + c] == grid[r * n + c + 1]:
+                        self.assertEqual({screen[y0 + mid_y + j][x0 + 2 * cw - 1] for j in (0, 1)}, {grey},
+                                         f"n={n} cell {(r, c)}: tick on the right")
+                    if r + 1 < n and grid[r * n + c] == grid[(r + 1) * n + c]:
+                        self.assertEqual({screen[y0 + ch - 1][x0 + mid_x + i] for i in (0, 1)}, {grey},
+                                         f"n={n} cell {(r, c)}: tick below")
 
     def test_yellow_marks_show_the_cursor_row_and_column(self):
         yellow, black = common_constant("PEN_YELLOW"), common_constant("PEN_BLACK")
-        for difficulty in (0, 3):          # 5x5 and 9x9, the tightest margin
+        for difficulty, item in ((0, 0), (3, 0), (4, 20)):                 # 5x5, 9x9, 11x11
             emu = self.boot()
-            self.open_level(emu, difficulty)
-            n, bx, by = self.byte(emu, "catdoku_n"), self.byte(emu, "board_x"), self.byte(emu, "board_y")
-            x0, size = 2 * bx, 16 * n
+            self.open_level(emu, difficulty, item)
+            n, bx, by, cw, ch = self.geometry(emu)
+            x0, width, height = 2 * bx, 2 * cw * n, ch * n
             for key in ("right", "right", "down"):
                 self.tap(emu, key, 20)
             r, c = self.byte(emu, "cursor_row"), self.byte(emu, "cursor_col")
             screen = self.pens(emu)
             for row in range(n):
                 want = yellow if row == r else black
-                for x in (x0 - 3, x0 + size + 2):
-                    pens = {screen[by + 16 * row + 4 + j][x] for j in range(8)}
+                for x in (x0 - 3, x0 + width + 2):
+                    pens = {screen[by + ch * row + (ch - 8) // 2 + j][x] for j in range(8)}
                     self.assertEqual(pens, {want}, f"n={n} row {row} x={x}")
             for col in range(n):
                 want = yellow if col == c else black
-                for y in (by - 4, by - 3, by + size + 2, by + size + 3):
-                    pens = {screen[y][x0 + 16 * col + 4 + i] for i in range(8)}
+                for y in (by - 4, by - 3, by + height + 2, by + height + 3):
+                    pens = {screen[y][x0 + 2 * cw * col + cw - 4 + i] for i in range(8)}
                     self.assertEqual(pens, {want}, f"n={n} col {col} y={y}")
+
+    def test_master_cells_draw_the_small_cat_and_x(self):
+        # MASTER 21 (11x11): a cat and an X in 10x12 cells, the same pixels as
+        # assets/src/sprites_small.png (pen 0 transparent: the region shows).
+        from PIL import Image
+        emu = self.boot()
+        self.open_level(emu, 4, 20)
+        n, bx, by, cw, ch = self.geometry(emu)
+        self.assertEqual((n, cw, ch), (11, 5, 12))
+        cats = emu.read("catdoku_cats", 2 * n)
+        r, c = cats[0], cats[1]
+        x_cell = next((rr, cc) for rr in range(n) for cc in range(n)
+                      if abs(rr - r) > 1 and all((rr, cc) != (cats[2 * i], cats[2 * i + 1]) for i in range(n)))
+        emu.write("cursor_row", r)
+        emu.write("cursor_col", c)
+        self.tap(emu, "return", 30)
+        emu.write("cursor_row", x_cell[0])
+        emu.write("cursor_col", x_cell[1])
+        self.tap(emu, "space", 30)
+        emu.write("cursor_row", n - 1)                                  # cursor away from both
+        emu.write("cursor_col", n - 1)
+        emu.write("game_dirty", 1)
+        emu.run(30)
+        values = json.loads((PROJECT / "assets" / "palette.json").read_text())["values"]
+        level = (0, 128, 255)
+        pen = {}
+        for p, v in enumerate(values):
+            pen.setdefault((level[v // 3 % 3], level[v // 9], level[v % 3]), p)
+        art = Image.open(PROJECT / "assets" / "src" / "sprites_small.png").convert("RGB")
+        screen = self.pens(emu)
+        for (row, col), x_art in (((r, c), 0), (x_cell, 10)):
+            for y in range(12):
+                for x in range(10):
+                    want = pen[art.getpixel((x_art + x, y))]
+                    if want:
+                        got = screen[by + ch * row + y][2 * (bx + cw * col) + x]
+                        self.assertEqual(got, want, f"cell {(row, col)} pixel {(x, y)}")
 
     def test_titles_are_double_height(self):
         emu = self.boot()
@@ -366,8 +431,8 @@ class Emulator(unittest.TestCase):
         self.assertEqual(emu.read("game_time_digits", 5), f"{seconds}".encode() + b"\0", "TIME shows 4 digits")
 
     def test_each_difficulty_has_its_time_limit(self):
-        limits = (1000, 1500, 2000, 3000)                             # EASY .. EXPERT
-        for difficulty in (0, 1, 3):
+        limits = (1000, 1500, 2000, 3000, 4000)                       # EASY .. MASTER
+        for difficulty in (0, 1, 3, 4):
             limit = limits[difficulty]
             emu = self.boot()
             self.open_level(emu, difficulty)
@@ -479,8 +544,11 @@ class Emulator(unittest.TestCase):
     def test_every_board_size_is_centred(self):
         # The orange frame around the board: centred horizontally, and vertically
         # on line 101.5 (n = 9 sits where the design puts it, frame at 6..153, 28..175).
-        # EASY 01 is 5x5 and EASY 21 is 6x6; then MEDIUM, HARD and EXPERT.
-        for difficulty, item, n in ((0, 0, 5), (0, 20, 6), (1, 0, 7), (2, 0, 8), (3, 0, 9)):
+        # EASY 01 is 5x5 and EASY 21 is 6x6; then MEDIUM, HARD and EXPERT; MASTER 01
+        # is 10x10 and MASTER 21 11x11, in 10x12 cells (5 bytes: an odd board width
+        # in bytes sits one pixel left of the centre).
+        for difficulty, item, n in ((0, 0, 5), (0, 20, 6), (1, 0, 7), (2, 0, 8), (3, 0, 9),
+                                    (4, 0, 10), (4, 20, 11)):
             with self.subTest(n=n):
                 emu = self.boot()
                 self.open_level(emu, difficulty, item)
@@ -489,8 +557,10 @@ class Emulator(unittest.TestCase):
                 points = [(x, y) for y in range(25, 182) for x in range(4, 156) if screen[y][x] == PEN_ORANGE]
                 left, right = min(x for x, _ in points), max(x for x, _ in points)
                 top, bottom = min(y for _, y in points), max(y for _, y in points)
-                self.assertEqual((right - left + 1, bottom - top + 1), (16 * n + 4, 16 * n + 4))
-                self.assertEqual(left + right, 159)
+                w, h = (16, 16) if n < 10 else (10, 12)
+                self.assertEqual((self.byte(emu, "board_cell_w"), self.byte(emu, "board_cell_h")), (w // 2, h))
+                self.assertEqual((right - left + 1, bottom - top + 1), (w * n + 4, h * n + 4))
+                self.assertIn(left + right, (157, 159))
                 self.assertEqual(top + bottom, 203)
 
     def test_new_game_asks_before_erasing_and_continue_needs_progress(self):
@@ -559,8 +629,8 @@ class Emulator(unittest.TestCase):
         self.assertEqual(emu.read("catdoku_save_buffer", 9)[7:], bytes((0x81, 3)))
         again = self.boot(self.export(emu))
         self.assertEqual(self.byte(again, "catdoku_save_count"), 0)
-        self.assertEqual(again.read("catdoku_save_buffer", 9)[7:], bytes((0x85, 0xFF)),
-                         "version 5 with AUTO MARK kept, no game, no level")
+        self.assertEqual(again.read("catdoku_save_buffer", 9)[7:], bytes((0x86, 0xFF)),
+                         "version 6 with AUTO MARK kept, no game, no level")
         self.assertEqual(again.read("catdoku_save_buffer", SAVE_ENTRIES + 1)[SAVE_ENTRIES], 0xFF)
 
     def test_a_version_2_save_keeps_its_levels(self):
@@ -575,7 +645,7 @@ class Emulator(unittest.TestCase):
         again = self.boot(self.export(emu))
         buffer = again.read("catdoku_save_buffer", SAVE_ENTRIES + 16)
         self.assertEqual(self.byte(again, "catdoku_save_count"), 2)
-        self.assertEqual((buffer[7], buffer[SAVE_RESUME]), (0x85, 0xFF), "version 5, AUTO MARK, no game")
+        self.assertEqual((buffer[7], buffer[SAVE_RESUME]), (0x86, 0xFF), "version 6, AUTO MARK, no game")
         self.assertEqual(bytes(buffer[SAVE_ENTRIES:]), bytes((1, 77, 0, 0, 0, 45, 1, 1, 0, 0) + (0xFF,) * 6))
 
     def test_a_version_3_save_keeps_its_levels_and_its_game_gets_a_life(self):
@@ -592,7 +662,7 @@ class Emulator(unittest.TestCase):
         again = self.boot(self.export(emu))
         buffer = again.read("catdoku_save_buffer", SAVE_ENTRIES + 6)
         self.assertEqual(self.byte(again, "catdoku_save_count"), 1)
-        self.assertEqual(buffer[7], 0x85, "version 5 with AUTO MARK")
+        self.assertEqual(buffer[7], 0x86, "version 6 with AUTO MARK")
         self.assertEqual(bytes(buffer[SAVE_RESUME:SAVE_RESUME + 3]), bytes((20, 0x2C, 0x01)), "the game is kept: 40 -> 20")
         self.assertEqual((buffer[SAVE_RESUME + SAVE_RESUME_LIVES], buffer[SAVE_RESUME + SAVE_RESUME_HINTS]), (1, 0))
         self.assertEqual(bytes(buffer[SAVE_ENTRIES:]), bytes((80, 9, 0, 0, 0, 0xFF)), "3 left the game, 120 -> 80")
@@ -608,18 +678,42 @@ class Emulator(unittest.TestCase):
         old = [0, 1, 38, 39, 40, 41, 78, 79, 80, 199]
         for k, level in enumerate(old):
             for offset, value in enumerate((level, k + 1, 0, 0, 0)):
-                emu.write(f"catdoku_save_buffer + {SAVE_ENTRIES + 5 * k + offset}", value)
-        emu.write(f"catdoku_save_buffer + {SAVE_ENTRIES + 5 * len(old)}", 0xFF)
+                emu.write(f"catdoku_save_buffer + {SAVE_ENTRIES_V5 + 5 * k + offset}", value)
+        emu.write(f"catdoku_save_buffer + {SAVE_ENTRIES_V5 + 5 * len(old)}", 0xFF)
         emu.write("catdoku_save_count", len(old))
         self.toggle_auto_mark(emu)
         again = self.boot(self.export(emu))
         buffer = again.read("catdoku_save_buffer", SAVE_ENTRIES + 5 * len(old) + 1)
-        self.assertEqual((buffer[7], buffer[SAVE_RESUME]), (0x85, 0xFF))
+        self.assertEqual((buffer[7], buffer[SAVE_RESUME]), (0x86, 0xFF))
         kept = [(0, 1), (19, 3), (20, 5), (39, 7), (40, 9), (159, 10)]
         expected = b"".join(bytes((level, time, 0, 0, 0)) for level, time in kept)
         self.assertEqual(bytes(buffer[SAVE_ENTRIES:SAVE_ENTRIES + len(expected)]), expected)
         self.assertEqual(set(buffer[SAVE_ENTRIES + len(expected):]), {0xFF}, "the space left is 0xFF")
         self.assertEqual(self.byte(again, "catdoku_save_count"), len(kept))
+
+    def test_a_version_5_save_moves_to_the_121_cell_layout(self):
+        # Version 5 kept 81 cells: lives and hints at 92/93, entries at 94. They move
+        # 40 bytes on; the level ids stay; AUTO MARK and MUSIC OFF are kept.
+        emu = self.boot()
+        emu.write("catdoku_save_buffer + 7", 0x05 | 0x40)               # MUSIC OFF
+        for offset, value in enumerate((45, 0x2C, 0x01)):           # MEDIUM 06, 300 s
+            emu.write(f"catdoku_save_buffer + {SAVE_RESUME + offset}", value)
+        emu.write(f"catdoku_save_buffer + {SAVE_RESUME + 3 + 7}", 1)    # a cat in cell 7
+        emu.write(f"catdoku_save_buffer + {SAVE_LIVES_V5}", 0)          # life spent
+        emu.write(f"catdoku_save_buffer + {SAVE_LIVES_V5 + 1}", 2)      # 2 hints
+        for offset, value in enumerate((3, 77, 0, 0, 0, 120, 9, 0, 0, 0, 0xFF)):
+            emu.write(f"catdoku_save_buffer + {SAVE_ENTRIES_V5 + offset}", value)
+        emu.write("catdoku_save_count", 2)
+        self.toggle_auto_mark(emu)
+        again = self.boot(self.export(emu))
+        buffer = again.read("catdoku_save_buffer", SAVE_ENTRIES + 11)
+        self.assertEqual(buffer[7], 0x80 | 0x40 | 0x06, "version 6, AUTO MARK and MUSIC OFF kept")
+        self.assertEqual(bytes(buffer[SAVE_RESUME:SAVE_RESUME + 3]), bytes((45, 0x2C, 0x01)))
+        self.assertEqual(buffer[SAVE_RESUME + 3 + 7], 1, "the cells stay")
+        self.assertEqual(set(buffer[SAVE_RESUME + 3 + 81:SAVE_RESUME + 3 + 121]), {0}, "40 new empty cells")
+        self.assertEqual((buffer[SAVE_RESUME + SAVE_RESUME_LIVES], buffer[SAVE_RESUME + SAVE_RESUME_HINTS]), (0, 2))
+        self.assertEqual(bytes(buffer[SAVE_ENTRIES:]), bytes((3, 77, 0, 0, 0, 120, 9, 0, 0, 0, 0xFF)))
+        self.assertEqual(self.byte(again, "catdoku_save_count"), 2)
 
     # -- unfinished game ------------------------------------------------------------
     def test_esc_keeps_the_game_and_continue_brings_it_back(self):
@@ -810,7 +904,7 @@ class Emulator(unittest.TestCase):
         self.tap(emu, "right", 12)
         self.tap(emu, "esc", 200)                                       # writes CATDOKU.SAV
         again = self.boot(self.export(emu))
-        block = again.read("catdoku_save_buffer", SAVE_RESUME + 86)[SAVE_RESUME:]
+        block = again.read("catdoku_save_buffer", SAVE_RESUME + 126)[SAVE_RESUME:]
         self.assertEqual((block[SAVE_RESUME_LIVES], block[SAVE_RESUME_HINTS]), (0, 1))
         self.tap(again, "down")
         self.tap(again, "return", 150)                                  # CONTINUE
@@ -836,10 +930,13 @@ class Emulator(unittest.TestCase):
         emu.run(2)
         emu.write("hint_kind", 0xEE)
         self.tap(emu, "h", 0)
+        frames = 4                                                      # the press itself
         for _ in range(3000):
             if self.byte(emu, "hint_kind") != 0xEE:
                 break
             emu.run(1)
+            frames += 1
+        self.hint_frames = frames
         blink = {i for i, v in enumerate(emu.read("hint_blink", n * n)) if v}
         result = (self.byte(emu, "hint_kind"), self.byte(emu, "hint_target"), blink)
         self.tap(emu, "right", 12)                                      # ends the hint
@@ -851,7 +948,7 @@ class Emulator(unittest.TestCase):
         # EXPERT levels with the model's own hints (they reach FIT and TRIAL).
         rng = random.Random(7)
         seen = set()
-        for difficulty in range(4):
+        for difficulty in range(5):
             emu = self.boot()
             self.open_level(emu, difficulty)
             n, grid, cats = self.board(emu)
@@ -890,6 +987,29 @@ class Emulator(unittest.TestCase):
                         self.assertEqual(self.ask_hint(emu, n, marks), (kind, target, blink))
                 hint_model.apply(n, grid, marks, (kind, target, blink, extra))
         self.assertEqual(seen, {hint_model.ERR, hint_model.RULED, hint_model.ONE, hint_model.FIT, hint_model.TRIAL})
+
+    def test_master_hints_match_the_model_and_are_quick(self):
+        # Solving MASTER 01 (10x10) and MASTER 40 (11x11) with the model's hints:
+        # every FIT and TRIAL hint is asked to the game. The slowest one must stay
+        # under HINT_MAX_FRAMES (50 frames a second).
+        slowest = {}
+        for item in (0, 39):
+            emu = self.boot()
+            self.open_level(emu, 4, item)
+            n, grid, cats = self.board(emu)
+            marks = [0] * (n * n)
+            while True:
+                kind, target, blink, extra = hint_model.hint(n, grid, cats, marks)
+                if kind == hint_model.NONE:
+                    break
+                if kind in (hint_model.FIT, hint_model.TRIAL):
+                    with self.subTest(n=n, marks=marks):
+                        self.assertEqual(self.ask_hint(emu, n, marks), (kind, target, blink))
+                    slowest[n] = max(slowest.get(n, 0), self.hint_frames)
+                hint_model.apply(n, grid, marks, (kind, target, blink, extra))
+        print(f"slowest hint (frames): {slowest}", file=sys.stderr)
+        self.assertEqual(set(slowest), {10, 11})
+        self.assertLessEqual(max(slowest.values()), HINT_MAX_FRAMES, slowest)
 
     def test_a_second_h_moves_the_selector_or_marks_the_trial_cell(self):
         emu = self.boot()

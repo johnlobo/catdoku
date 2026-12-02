@@ -13,14 +13,16 @@
 .area _DATA
 
 ;; "CATDOKU" + version, then the unfinished game (level id, 0xFF for none;
-;; seconds, low and high; the 81 cells of catdoku_marks; lives left; hints
+;; seconds, low and high; the 121 cells of catdoku_marks; lives left; hints
 ;; used), then one 5-byte
 ;; entry per completed level: level id, time low, time high, 0, 0. 0xFF ends
 ;; the list. Bit 7 of the version byte (offset 7) is the AUTO MARK option, bit 6
 ;; is MUSIC OFF (0: music on, so older files keep the music).
 SAVE_HEADER_SIZE = 8
-SAVE_RESUME_SIZE = 86
-SAVE_ENTRIES_OFFSET = 94          ; SAVE_RESUME_OFFSET (common.inc) + SAVE_RESUME_SIZE
+SAVE_RESUME_SIZE = 126           ; 3 + CATDOKU_MAX_CELLS + 2
+SAVE_ENTRIES_OFFSET = 134         ; SAVE_RESUME_OFFSET (common.inc) + SAVE_RESUME_SIZE
+SAVE_ENTRIES_V5 = 94              ; versions 4 and 5: 81 cells, so the entries were here
+SAVE_LIVES_V5 = 92                ; and the lives and hints used here (absolute offsets)
 SAVE_ENTRY_SIZE = 5
 SAVE_ENTRIES_V3 = 92              ; where version 3 kept its entries
 SAVE_FLAGS_OFFSET = 7
@@ -32,12 +34,15 @@ SAVE_VERSION_MASK = 0x3F
 ;; level of two; see _sl_map) and the MUSIC option. Versions 2 to 4 have the
 ;; same boards: their entries move after the current block (a version-3
 ;; unfinished game gets 1 life and 0 hints), then every level id is renumbered
-;; and the levels that left the game are forgotten. A version-1 file refers to
-;; other boards, so loading one forgets its progress and keeps AUTO MARK.
-SAVE_VERSION = 5
-SAVE_ENTRIES_SIZE = 1000          ; 200 entries: the size of the files of versions 2..4
-                                  ; (fwk_disk_load reads a whole file), 160 used
-SAVE_BUFFER_SIZE = 1094           ; SAVE_ENTRIES_OFFSET + SAVE_ENTRIES_SIZE
+;; and the levels that left the game are forgotten. Version 6 holds up to
+;; 11x11 boards (MASTER, levels 160..199): the unfinished game has 121 cells,
+;; so in a file of version 4 or 5 the lives, the hints used and the entries
+;; move 40 bytes on (_sl_move_v5). A version-1 file refers to other boards, so
+;; loading one forgets its progress and keeps AUTO MARK.
+SAVE_VERSION = 6
+SAVE_ENTRIES_SIZE = 1000          ; 200 entries (CATDOKU_NUM_LEVELS)
+SAVE_BUFFER_SIZE = 1134           ; SAVE_ENTRIES_OFFSET + SAVE_ENTRIES_SIZE (older files are
+                                  ; smaller: fwk_disk_load reads a whole file)
 
 catdoku_save_buffer:: .ds SAVE_BUFFER_SIZE
 catdoku_save_count:: .db 0        ; number of completed levels in buffer
@@ -69,7 +74,7 @@ save_descriptor:
     .db 0
 ;; catdoku_game_palette as firmware colour numbers (assets/palette.json), then
 ;; the border (blue).
-save_palette_fw: .db 0, 1, 13, 10, 24, 17, 3, 15, 12, 19, 23, 6, 26, 5, 21, 25, 1
+save_palette_fw: .db 0, 1, 13, 10, 24, 17, 3, 15, 12, 19, 23, 6, 26, 5, 21, 14, 1
 save_disk_buffer: .ds FWK_DISK_BUFFER_SIZE
 
 ;; ---- Code area ----
@@ -92,19 +97,21 @@ save_load::
     ld b, #catdoku_save_filename_len
     ld de, #catdoku_save_buffer
     call fwk_disk_load
-    jr nc, _sl_empty
+    jp nc, _sl_empty
     ld a, (catdoku_save_buffer)
     cp #'C'
-    jr nz, _sl_empty
+    jp nz, _sl_empty
     ld a, (catdoku_save_buffer + 1)
     cp #'A'
-    jr nz, _sl_empty
+    jp nz, _sl_empty
     ld a, (catdoku_save_buffer + SAVE_FLAGS_OFFSET)
     and #SAVE_VERSION_MASK
     cp #SAVE_VERSION
     jr z, _sl_current
+    cp #5
+    jr z, _sl_from_5
     cp #4
-    jr z, _sl_version             ; same layout: only the level ids change
+    jr z, _sl_from_4
     cp #3
     jr z, _sl_from_3
     cp #2
@@ -132,6 +139,20 @@ _sl_count:
 _sl_counted:
     ld a, c
     jr _sl_done
+
+_sl_from_5:
+    ;; Version 5: the 160-level numbering already; only the layout changes.
+    call _sl_move_v5
+    ld a, (catdoku_save_buffer + SAVE_FLAGS_OFFSET)
+    and #SAVE_FLAG_AUTO_MARK | SAVE_FLAG_MUSIC_OFF
+    or #SAVE_VERSION
+    ld (catdoku_save_buffer + SAVE_FLAGS_OFFSET), a
+    jr _sl_current
+
+_sl_from_4:
+    ;; Version 4: the version-5 layout with 200-level ids.
+    call _sl_move_v5
+    jr _sl_version
 
 _sl_from_3:
     ;; Version 3: entries from offset 92 move to SAVE_ENTRIES_OFFSET (copied
@@ -183,6 +204,23 @@ _sl_done:
     ld (catdoku_save_count), a
     ld a, #1
     ld (catdoku_save_loaded), a
+    ret
+
+;; _sl_move_v5: versions 4 and 5 kept 81 cells: the entries move from
+;; SAVE_ENTRIES_V5 to SAVE_ENTRIES_OFFSET, the lives and hints used to their new
+;; place, and the 40 new cells become 0. Modifies: AF, BC, DE, HL.
+_sl_move_v5:
+    ld hl, (catdoku_save_buffer + SAVE_LIVES_V5)            ; L = lives, H = hints
+    push hl
+    ld hl, #catdoku_save_buffer + SAVE_ENTRIES_V5 + SAVE_ENTRIES_SIZE - 1
+    call _sl_move_entries
+    ld hl, #catdoku_save_buffer + SAVE_LIVES_V5             ; cells 81..120: empty
+    ld de, #catdoku_save_buffer + SAVE_LIVES_V5 + 1
+    ld (hl), #0
+    ld bc, #SAVE_ENTRIES_OFFSET - SAVE_LIVES_V5 - 3
+    ldir
+    pop hl
+    ld (catdoku_save_buffer + SAVE_RESUME_OFFSET + SAVE_RESUME_LIVES), hl
     ret
 
 ;; In: HL = last byte of the old entries. Moves them to SAVE_ENTRIES_OFFSET
