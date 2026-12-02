@@ -73,8 +73,8 @@ save_descriptor:
     .dw save_palette_fw
     .db 0
 ;; catdoku_game_palette as firmware colour numbers (assets/palette.json), then
-;; the border (blue).
-save_palette_fw: .db 0, 1, 13, 10, 24, 17, 3, 15, 12, 19, 23, 6, 26, 5, 21, 14, 1
+;; the border (black, as main.s sets it at boot).
+save_palette_fw: .db 0, 1, 13, 10, 24, 17, 3, 15, 12, 19, 23, 6, 26, 5, 21, 14, 0
 save_disk_buffer: .ds FWK_DISK_BUFFER_SIZE
 
 ;; ---- Code area ----
