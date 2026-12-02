@@ -380,6 +380,24 @@ class Emulator(unittest.TestCase):
                         got = screen[by + ch * row + y][2 * (bx + cw * col) + x]
                         self.assertEqual(got, want, f"cell {(row, col)} pixel {(x, y)}")
 
+    @staticmethod
+    def border(emu) -> tuple[int, int, int]:
+        """RGB of the top-left pixel of the whole picture: the border."""
+        shot = emu.call("screen.capture")
+        rgba = base64.b64decode(shot["data_base64"])
+        return tuple(rgba[0:3])
+
+    def test_the_border_is_black_from_the_start_and_after_a_save(self):
+        emu = BluePixel(HEADLESS, ROMS)
+        self.addCleanup(emu.close)
+        emu.load(DSK, NOI)
+        emu.boot('run"catdoku', "catdoku_save_loaded", 1)              # CATDOKU.SAV just read,
+        self.assertEqual(self.border(emu), (0, 0, 0), "while loading")  # firmware still on
+        emu.run(300)
+        self.assertEqual(self.border(emu), (0, 0, 0), "menu")
+        self.toggle_auto_mark(emu)                                      # writes CATDOKU.SAV
+        self.assertEqual(self.border(emu), (0, 0, 0), "after a disc write")
+
     def test_titles_are_double_height(self):
         emu = self.boot()
         self.tap(emu, "down")              # CONTINUE is disabled: down goes to RULES

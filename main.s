@@ -22,6 +22,11 @@ catdoku_game_palette::
 ;;   Enters state machine loop.
 ;; ----------------------------------------------------------------------------
 _main::
+    ;; Black border from the first instruction (BASIC leaves it blue), set
+    ;; through the firmware while it is still on, so it stays black while the
+    ;; save file loads and after the firmware is turned off.
+    ld bc, #0x0000                ; B = C = firmware colour 0 (black)
+    call 0xBC38                   ; SCR SET BORDER
     ;; Initialize disk first (before system init disables firmware); it also
     ;; keeps the firmware interrupt that fwk_disk_save needs later
     call fwk_disk_init
