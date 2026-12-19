@@ -318,6 +318,8 @@ _gu_mark:
     ld a, (cursor_col)
     ld c, a
     call board_get_mark           ; SPACE toggles the mark
+    cp #CELL_CAT
+    jr z, _gu_hint                ; a cat stays: SPACE does nothing on it
     ld d, #CELL_MARK
     cp #CELL_MARK
     jr nz, _gu_mark_set
@@ -1629,9 +1631,6 @@ _game_help_clear:
 _game_hint_text:
     ld de, #hint_text
     ld a, (hint_kind)
-    cp #HINT_ERR
-    ld hl, #str_hint_err
-    jr z, _ght_copy
     cp #HINT_RULED
     ld hl, #str_hint_ruled
     jr z, _ght_copy
@@ -1720,7 +1719,6 @@ _ght_digit:
 ghc_i: .db 0
 ghc_left: .db 0
 ghc_nn: .db 0
-str_hint_err: .asciz "THIS X COVERS A CAT"
 str_hint_ruled: .asciz "A CAT RULES OUT THESE CELLS"
 str_hint_trial: .asciz "A CAT HERE LEADS TO A CONTRADICTION"
 str_hint_one: .asciz "ONLY ONE PLACE LEFT IN THIS "

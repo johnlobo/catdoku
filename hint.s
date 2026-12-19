@@ -1,9 +1,14 @@
 ;; hint.s - The teaching hint: what to look at next, as tests/hint_model.py
 ;;
-;; A cell is a candidate when it is empty (catdoku_marks 0) and no placed cat
+;; X marks are the player's notes and are never checked: the hint reasons on
+;; h_marks, a copy of catdoku_marks where an X on a solution cell counts as an
+;; empty cell (so a wrong X never makes the hint point at a wrong cell, and the
+;; hint does not tell about it either).
+;;
+;; A cell is a candidate when it is empty (h_marks 0) and no placed cat
 ;; shares its row, column or region or touches it. Units are rows, columns and
 ;; regions (unit u = CATDOKU_MAX_N * family + item; family 0 rows, 1 columns, 2 regions).
-;; hint_find returns the first that applies of ERR, RULED, ONE, FIT, TRIAL
+;; hint_find returns the first that applies of RULED, ONE, FIT, TRIAL
 ;; (see tests/hint_model.py for the exact rules).
 
 .module game_hint
@@ -26,6 +31,7 @@ h_cat: .ds CATDOKU_MAX_CELLS                     ; placed cats (marks, or a tria
 h_cand: .ds CATDOKU_MAX_CELLS                    ; candidates
 h_base: .ds CATDOKU_MAX_CELLS                    ; candidates of the real state (trials)
 h_sol: .ds CATDOKU_MAX_CELLS                     ; 1: a solution cell
+h_marks: .ds CATDOKU_MAX_CELLS                   ; catdoku_marks, an X on a solution cell as 0
 h_cr: .ds CATDOKU_MAX_CELLS                      ; row of each cell
 h_cc: .ds CATDOKU_MAX_CELLS                      ; column of each cell
 h_rstart: .ds CATDOKU_MAX_N                   ; row * n
@@ -201,11 +207,34 @@ _hs_cat:
 _hs_cat_next:
     pop hl
     djnz _hs_cat
+    ;; h_marks: catdoku_marks with the X of solution cells taken away
+    ld hl, #catdoku_marks
+    ld de, #h_marks
+    ld bc, #h_sol
+    ld a, (h_nn)
+    ld (h_tmp), a
+_hs_marks:
+    ld a, (bc)
+    or a
+    ld a, (hl)
+    jr z, _hs_mark_put            ; not a solution cell: as it is
+    cp #CELL_MARK
+    jr nz, _hs_mark_put
+    xor a                         ; a wrong X: empty
+_hs_mark_put:
+    ld (de), a
+    inc hl
+    inc de
+    inc bc
+    ld a, (h_tmp)
+    dec a
+    ld (h_tmp), a
+    jr nz, _hs_marks
     ret
 
-;; h_cat = the placed cats of catdoku_marks.
+;; h_cat = the placed cats of h_marks.
 _h_cats_from_marks:
-    ld hl, #catdoku_marks
+    ld hl, #h_marks
     ld de, #h_cat
     ld a, (h_nn)
     ld b, a
@@ -243,7 +272,7 @@ _h_unit:
     ld (h_u), a
     ret
 
-;; h_has / h_cnt / h_last and h_cand from h_cat and catdoku_marks.
+;; h_has / h_cnt / h_last and h_cand from h_cat and h_marks.
 _h_compute:
     ld hl, #h_has
     ld b, #HINT_UNIT_TABLES                     ; h_has and h_cnt
@@ -290,7 +319,7 @@ _hc_cell:
     call _h_add
     ld (hl), #0
     ld a, (h_i)
-    ld hl, #catdoku_marks
+    ld hl, #h_marks
     call _h_add
     ld a, (hl)
     or a
@@ -640,29 +669,6 @@ _hfd_clear:
     inc hl
     djnz _hfd_clear
     call _h_setup
-    ;; ERR: an X on a solution cell, in catdoku_cats order
-    ld hl, #catdoku_cats
-    ld a, (h_n)
-    ld b, a
-_hfd_err:
-    ld a, (hl)
-    inc hl
-    push hl
-    ld hl, #h_rstart
-    call _h_add
-    ld a, (hl)
-    pop hl
-    add a, (hl)
-    inc hl
-    ld (h_tmp), a
-    push hl
-    ld hl, #catdoku_marks
-    call _h_add
-    ld a, (hl)
-    pop hl
-    cp #CELL_MARK
-    jr z, _hfd_err_found
-    djnz _hfd_err
     ;; RULED: empty cells that are not candidates
     call _h_cats_from_marks
     call _h_compute
@@ -671,7 +677,7 @@ _hfd_err:
     ld (h_i), a
 _hfd_ruled:
     ld a, (h_i)
-    ld hl, #catdoku_marks
+    ld hl, #h_marks
     call _h_add
     ld a, (hl)
     or a
@@ -700,15 +706,6 @@ _hfd_ruled_next:
     jr z, _hfd_one
     ld a, #HINT_RULED
     jp _hfd_missing
-_hfd_err_found:
-    ld a, (h_tmp)
-    ld (hint_target), a
-    ld hl, #hint_blink
-    call _h_add
-    ld (hl), #1
-    ld a, #HINT_ERR
-    ld (hint_kind), a
-    ret
 _hfd_one:
     ;; ONE: a unit without a cat with a single candidate
     call _h_single

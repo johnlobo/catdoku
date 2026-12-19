@@ -9,23 +9,24 @@ El objetivo: colocar n gatos, uno por región, fila y columna, sin que dos se to
 ## Controles
 - **Cursores**: mover el selector de casilla (esquinas blancas con sombra negra, visibles sobre cualquier región). Cuatro marcas amarillas fuera del tablero señalan su fila y su columna. Mantenido, repite a los 15 frames y luego cada 4.
 - **RETURN**: poner un gato. Un gato no se puede quitar.
-- **ESPACIO**: poner o quitar una X (casilla descartada).
+- **ESPACIO**: poner o quitar una X (casilla descartada). Sobre un gato no hace nada.
 - **H**: pista (ver abajo). Un segundo H lleva el selector a la casilla, o pone la X en una pista de "probar y descartar".
 - **ESC**: volver a la selección de nivel. La partida se guarda en `CATDOKU.SAV` y CONTINUE la retoma.
 - **M**: música sí/no, en cualquier pantalla (también la opción MUSIC del menú). Los efectos siguen sonando.
 
 ## Pistas
+Las X son notas del jugador y nunca se comprueban: solo se comprueba un gato al ponerlo. La pista no avisa de una X mal puesta y razona como si esa X no estuviera (`h_marks` en `hint.s`), así que nunca señala una casilla falsa por culpa de ella.
+
 H no da la solución: hace parpadear las casillas en las que hay algo que ver y lo explica en la franja de ayuda. Cada pista cuesta tiempo: la pista k de la partida suma 15·k segundos al reloj (15, 30, 45...; `HINT_COST_SECONDS`). El segundo H de una misma pista no cuenta como otra. Busca, por orden:
 
 | Pista | Texto | Parpadea |
 |---|---|---|
-| Una X tapa un gato | THIS X COVERS A CAT | esa casilla |
 | Un gato descarta casillas sin X | A CAT RULES OUT THESE CELLS | esas casillas |
 | Una fila, columna o región con un solo sitio | ONLY ONE PLACE LEFT IN THIS ROW (COLUMN, REGION) | la unidad |
 | k regiones (filas, columnas) caben en k filas o columnas (regiones), k = 1, 2, 3, y eso descarta casillas | THIS REGION FITS IN ONE ROW, THESE 2 REGIONS FIT IN 2 COLUMNS... | esas unidades |
 | Solo queda probar | A CAT HERE LEADS TO A CONTRADICTION | la casilla a descartar |
 
-Un segundo H lleva el selector a la casilla de la pista (la única libre, la X equivocada, o un gato que falta) y, en la última, pone la X. Cualquier otra tecla termina la pista. `hint.s` implementa las reglas y `tests/hint_model.py` es su modelo en Python: las pruebas comparan las dos en estados aleatorios y en la resolución completa de niveles EXPERT. La pista más lenta tarda menos de un segundo.
+Un segundo H lleva el selector a la casilla de la pista (la única libre o un gato que falta) y, en la última, pone la X. Cualquier otra tecla termina la pista. `hint.s` implementa las reglas y `tests/hint_model.py` es su modelo en Python: las pruebas comparan las dos en estados aleatorios y en la resolución completa de niveles EXPERT y MASTER. La pista más lenta tarda menos de medio segundo hasta 10x10 y unos 2 segundos en 11x11.
 
 ## Fin de partida
 - **Victoria**: con los n gatos colocados aparece "LEVEL COMPLETE!" con el tiempo y, debajo, "NEW BEST!" si es el primero o mejora el récord, o "BEST:n" con el récord que se mantiene. El nivel queda completado y, si el tiempo es mejor, se guarda en `CATDOKU.SAV`. RETURN juega el nivel siguiente (también al cruzar de dificultad; tras el último, vuelve a la selección) y ESC vuelve a la selección de nivel.

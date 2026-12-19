@@ -855,6 +855,23 @@ class Emulator(unittest.TestCase):
         self.assertEqual(self.byte(again, "catdoku_save_buffer + 7") & 0x40, 0x40, "MUSIC OFF kept")
         self.assertLess(self.loudness(again), 0.01, "boots without music")
 
+    def test_space_on_a_cat_does_nothing(self):
+        # A cat cannot be taken away: SPACE on it neither turns it into an X nor
+        # empties the cell (it used to, while still counting the cat as found).
+        emu = self.boot()
+        self.open_level(emu)
+        n = self.byte(emu, "catdoku_n")
+        cats = emu.read("catdoku_cats", 2)
+        cell = cats[0] * n + cats[1]
+        emu.write("cursor_row", cats[0])
+        emu.write("cursor_col", cats[1])
+        self.tap(emu, "return", 30)
+        self.assertEqual((emu.read("catdoku_marks", cell + 1)[cell], self.byte(emu, "catdoku_found_cnt")), (1, 1))
+        for _ in range(2):
+            self.tap(emu, "space", 30)
+            self.assertEqual(emu.read("catdoku_marks", cell + 1)[cell], 1, "the cat stays")
+        self.assertEqual(self.byte(emu, "catdoku_found_cnt"), 1)
+
     # -- lives and the cost of hints --------------------------------------------------
     def wrong_cat(self, emu, nth: int):
         """Puts a cat on the nth cell of row 0 that has no cat in the solution."""
@@ -1004,7 +1021,27 @@ class Emulator(unittest.TestCase):
                     with self.subTest(item=item, marks=marks):
                         self.assertEqual(self.ask_hint(emu, n, marks), (kind, target, blink))
                 hint_model.apply(n, grid, marks, (kind, target, blink, extra))
-        self.assertEqual(seen, {hint_model.ERR, hint_model.RULED, hint_model.ONE, hint_model.FIT, hint_model.TRIAL})
+        self.assertEqual(seen, {hint_model.RULED, hint_model.ONE, hint_model.FIT, hint_model.TRIAL})
+        self.assertNotIn(hint_model.ERR, seen, "X marks are not checked")
+
+    def test_a_wrong_x_is_not_reported_and_does_not_mislead_the_hint(self):
+        # An X on a cell of the solution: the hint neither mentions it nor uses
+        # it, so it gives exactly the hint of the same board without that X.
+        emu = self.boot()
+        self.open_level(emu, 3)                                         # 9x9
+        n, grid, cats = self.board(emu)
+        rng = random.Random(3)
+        for _ in range(6):
+            r, c = cats[rng.randrange(n)]
+            marks = [0] * (n * n)
+            marks[r * n + c] = 2                                        # the wrong X
+            with_x = self.ask_hint(emu, n, marks)
+            marks[r * n + c] = 0
+            without = self.ask_hint(emu, n, marks)
+            self.assertNotEqual(with_x[0], hint_model.ERR)
+            self.assertEqual(with_x, without, f"X on {(r, c)}")
+            marks[r * n + c] = 2
+            self.assertEqual(with_x, hint_model.hint(n, grid, cats, marks)[:3])
 
     def test_master_hints_match_the_model_and_are_quick(self):
         # Solving MASTER 01 (10x10) and MASTER 40 (11x11) with the model's hints:
