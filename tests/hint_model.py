@@ -7,7 +7,8 @@ A cell is a candidate when it is empty and no placed cat shares its row,
 column or region or touches it. Units: rows 0..n-1, columns 0..n-1, regions
 0..n-1, in that order. The hint is the first that applies of:
 
-  ERR    an X on a solution cell (first in cats order)
+  (ERR, an X on a solution cell, is no longer reported: X marks are the
+  player's notes. The hint reasons as if such an X were not there.)
   RULED  empty cells that are not candidates (a placed cat rules them out)
   ONE    a unit without a cat with a single candidate
   FIT    k units of family A (k = 1, 2, 3) without cats whose candidates lie
@@ -68,9 +69,8 @@ def hint(n, grid, cats, marks):
     for ONE and (k, family A, family B) for FIT."""
     solution = [r * n + c for r, c in cats]
     missing = next((i for i in solution if marks[i] != 1), None)
-    for i in solution:
-        if marks[i] == 2:
-            return ERR, i, {i}, None
+    wrong_x = set(solution)                      # an X there counts as empty
+    marks = [0 if m == 2 and i in wrong_x else m for i, m in enumerate(marks)]
     placed = [m == 1 for m in marks]
     cand, has, count, last = compute(n, grid, marks, placed)
     ruled = {i for i in range(n * n) if marks[i] == 0 and not cand[i]}

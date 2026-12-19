@@ -127,7 +127,7 @@ SAVE_RESUME_HINTS = 125
 
 ;; ---- Hints (hint.s, tests/hint_model.py) ----
 HINT_NONE = 0
-HINT_ERR = 1                      ; an X on a solution cell
+HINT_ERR = 1                      ; no longer produced: X marks are not checked
 HINT_RULED = 2                    ; empty cells a placed cat rules out
 HINT_ONE = 3                      ; a unit with a single candidate
 HINT_FIT = 4                      ; k units fit in k units of another family
