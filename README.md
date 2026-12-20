@@ -84,8 +84,22 @@ glasnost run
 glasnost test      # integridad del proyecto y compilación
 ```
 
+## Android (APK)
+`scripts/build_apk.py` genera `build/catdoku.apk` con el exportador Android de CPCtelera (RVMEngine): mete una instantánea (SNA) del juego en la app de RVMEngine, cambia nombre (Catdoku), identificador (`com.cpctelera.rvmengine.catdoku`) y versión, la alinea y la firma.
+
+```sh
+python3 scripts/build_apk.py --accept-license            # la primera vez: muestra y registra la licencia
+python3 scripts/build_apk.py --version-code 2 --version-name 1.1
+```
+
+- **Sin disco:** una instantánea arranca sin disco, así que el APK usa la compilación con `CATDOKU_NO_DISK = 1` (`common.inc`): no lee ni escribe `CATDOKU.SAV` y el progreso dura mientras la app está abierta. La de DSK/CDT no cambia.
+- **Controles táctiles** (`assets/conf.json` del APK): cruceta = cursores, A = RETURN (gato), B = ESPACIO (X), X = H (pista), Y = M (música), START = RETURN, SELECT = ESC.
+- **Requisitos:** Java (`java` en el PATH). El `zipalign32` del exportador es de 32 bits; el script alinea en Python.
+- **Licencia del exportador** (`tools/android/LICENSE` de CPCtelera): solo software propio, distribución no comercial, sin quitar los logos de CPCtelera y RVMEngine de la pantalla de inicio. `--accept-license` la muestra y la registra en la instalación de CPCtelera, como hace el exportador.
+- **Firma:** la clave está fuera del repositorio, en `~/.catdoku/catdoku-android.jks` (contraseña en `catdoku-android.pass`, modo 600, o en `CATDOKU_KEYSTORE_PASS`). Se crea la primera vez. Guarda una copia: una actualización de la app debe firmarse con la misma clave.
+
 ## Pruebas
-`tests/test_catdoku.py` contiene comprobaciones en el host (tabla de niveles, constantes, las tres copias de la paleta, `generated/catdoku_ui.s` al día) y partidas automáticas en BluePixel headless: menú y selección de nivel iguales píxel a píxel a la maqueta (salvo los ":"), la huella que sigue a la selección, niveles completados en verde solo en su dificultad, pistas iguales al modelo, segundo H, ESC y CONTINUE con la partida guardada, olvidarla al perder, la migración de la versión 2, AUTO MARK, guardado tras reiniciar, reglas, repetición de cursor, centrado de los cinco tamaños y del tiempo, NEW GAME/CONTINUE, la migración de un `CATDOKU.SAV` de versión 1, el reloj (4 cifras, sin desbordar el contador de frames de 16 bits), el límite de tiempo de cada dificultad, la pantalla de victoria (NEW BEST!/BEST:n, RETURN al nivel siguiente, ESC a la selección), el selector (sombra y marcas) y los títulos a doble altura, la vida (ventana, X, reloj parado, segundo fallo), el coste de las pistas (15, 30, 45), las vidas y pistas de la partida guardada la migración de la versión 3, la renumeración a 160 niveles de la versión 4, la tecla M y la opción MUSIC (silencio con la música apagada y efectos que siguen sonando, leído del audio del emulador).
+`tests/test_catdoku.py` contiene comprobaciones en el host (tabla de niveles, constantes, las tres copias de la paleta, `generated/catdoku_ui.s` al día) y partidas automáticas en BluePixel headless: menú y selección de nivel iguales píxel a píxel a la maqueta (salvo los ":"), la huella que sigue a la selección, niveles completados en verde solo en su dificultad, pistas iguales al modelo, segundo H, ESC y CONTINUE con la partida guardada, olvidarla al perder, la migración de la versión 2, AUTO MARK, guardado tras reiniciar, reglas, repetición de cursor, centrado de los cinco tamaños y del tiempo, NEW GAME/CONTINUE, la migración de un `CATDOKU.SAV` de versión 1, el reloj (4 cifras, sin desbordar el contador de frames de 16 bits), el límite de tiempo de cada dificultad, la pantalla de victoria (NEW BEST!/BEST:n, RETURN al nivel siguiente, ESC a la selección), el selector (sombra y marcas) y los títulos a doble altura, la vida (ventana, X, reloj parado, segundo fallo), el coste de las pistas (15, 30, 45), las vidas y pistas de la partida guardada la migración de la versión 3, la renumeración a 160 niveles de la versión 4, la tecla M y la opción MUSIC (silencio con la música apagada y efectos que siguen sonando, leído del audio del emulador). También: la compilación sin disco arranca desde una instantánea en un CPC 464 sin disco (menú, borde negro, ESC, CONTINUE), el zipalign en Python y, con Java y la licencia aceptada, el APK (instantánea, teclas táctiles, identificador, firma verificada).
 
 ```sh
 python3 -m unittest discover -s tests -v

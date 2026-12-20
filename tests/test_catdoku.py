@@ -19,6 +19,7 @@ import random
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -95,6 +96,27 @@ class HostChecks(unittest.TestCase):
         result = subprocess.run([sys.executable, str(PROJECT / "scripts" / "gen_ui.py"), "--check"],
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_zipalign_aligns_stored_entries_and_keeps_the_contents(self):
+        # scripts/build_apk.py aligns the APK in Python (CPCtelera's zipalign32 is
+        # a 32-bit binary): stored entries on 4 bytes, stored .so on 4096.
+        import zipfile
+        sys.path.insert(0, str(PROJECT / "scripts"))
+        import build_apk
+        with tempfile.TemporaryDirectory() as tmp:
+            source, target = Path(tmp) / "in.zip", Path(tmp) / "out.zip"
+            files = {"a.txt": b"x" * 3, "lib/arm64/libx.so": bytes(range(256)) * 9,
+                     "res.arsc": b"arsc" * 7, "deflated.bin": b"z" * 500}
+            with zipfile.ZipFile(source, "w") as archive:
+                for name, data in files.items():
+                    method = zipfile.ZIP_DEFLATED if name == "deflated.bin" else zipfile.ZIP_STORED
+                    archive.writestr(name, data, compress_type=method)
+            self.assertTrue(build_apk.stored_entries_aligned(source), "the sample starts unaligned")
+            build_apk.zipalign(source, target)
+            self.assertEqual(build_apk.stored_entries_aligned(target), [])
+            with zipfile.ZipFile(target) as archive:
+                self.assertIsNone(archive.testzip())
+                self.assertEqual({name: archive.read(name) for name in archive.namelist()}, files)
 
     @unittest.skipUnless(os.environ.get("CATDOKU_SLOW") == "1", "set CATDOKU_SLOW=1 (about 1.5 minutes)")
     def test_the_generator_reproduces_the_levels(self):
@@ -871,6 +893,63 @@ class Emulator(unittest.TestCase):
             self.tap(emu, "space", 30)
             self.assertEqual(emu.read("catdoku_marks", cell + 1)[cell], 1, "the cat stays")
         self.assertEqual(self.byte(emu, "catdoku_found_cnt"), 1)
+
+    # -- Android (snapshot without a disc) --------------------------------------------
+    def test_the_build_without_a_disc_boots_from_a_snapshot_with_no_disc(self):
+        # The APK runs a snapshot of the CATDOKU_NO_DISK = 1 build (scripts/build_apk.py)
+        # on a CPC 464 with no disc: it must reach the menu (the disc build waits for
+        # the firmware forever), keep the border black and keep games in memory.
+        sys.path.insert(0, str(PROJECT / "scripts"))
+        import build_apk
+        with tempfile.TemporaryDirectory() as tmp:
+            sna = build_apk.build_snapshot(build_apk.cpctelera(), Path(tmp)).read_bytes()
+            noi = (Path(tmp) / "catdoku" / "build" / "obj" / "catdoku.noi").read_text()
+        symbols = {line.split()[1]: int(line.split()[2], 16) for line in noi.splitlines() if line.startswith("DEF ")}
+        emu = BluePixel(HEADLESS, ROMS)
+        self.addCleanup(emu.close)
+        emu.call("machine.set_model", {"model": "464"})
+        emu.call("snapshot.load", {"data_base64": base64.b64encode(sna).decode()})
+        emu.run(300)
+        byte = lambda name: emu.read(symbols[name])[0]
+        self.assertEqual((byte("game_status"), byte("game_state")), (0x5A, STATE_MENU), "menu, no disc")
+        self.assertEqual(self.border(emu), (0, 0, 0))
+        self.tap(emu, "return", 30)                                     # NEW GAME
+        self.tap(emu, "return", 150)                                    # EASY 01
+        self.assertEqual(byte("game_state"), 2)
+        self.tap(emu, "esc", 100)                                       # would write CATDOKU.SAV
+        self.assertEqual(byte("game_state"), STATE_LEVEL_SELECT)
+        frames = emu.read(symbols["fwk_system_frame_count"], 2)
+        emu.run(50)
+        self.assertNotEqual(emu.read(symbols["fwk_system_frame_count"], 2), frames, "running after ESC")
+        self.tap(emu, "esc", 60)
+        self.tap(emu, "down")
+        self.assertEqual(byte("menu_selection"), MENU_CONTINUE, "the game is kept in memory")
+
+    @unittest.skipUnless(shutil.which("java"), "java not installed")
+    def test_the_apk_holds_the_snapshot_and_the_touch_keys(self):
+        import json as jsonlib
+        import zipfile
+        sys.path.insert(0, str(PROJECT / "scripts"))
+        import build_apk
+        android = build_apk.cpctelera() / "tools" / "android"
+        if not (android / "certs" / build_apk.LICENSE_ACCEPTED).exists():
+            self.skipTest("the exporter's license is not accepted (scripts/build_apk.py --accept-license)")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "catdoku.apk"
+            env = {**os.environ, "CATDOKU_KEYSTORE_PASS": "catdoku-test", "GLASNOST_ROOT": str(GLASNOST)}
+            run = subprocess.run([sys.executable, str(PROJECT / "scripts" / "build_apk.py"), "--out", str(out),
+                                  "--keystore", str(Path(tmp) / "test.jks"), "--version-code", "7",
+                                  "--version-name", "7.0-test"], capture_output=True, text=True, env=env)
+            self.assertEqual(run.returncode, 0, run.stdout[-2000:] + run.stderr[-2000:])   # includes apksigner verify
+            self.assertEqual(build_apk.stored_entries_aligned(out), [])
+            with zipfile.ZipFile(out) as apk:
+                self.assertEqual(apk.read("assets/payload.sna")[:8], b"MV - SNA")
+                keys = jsonlib.loads(apk.read("assets/conf.json"))["keymap"]
+                self.assertEqual({k: keys[k] for k in ("a", "b", "x", "y", "select")},
+                                 {"a": "return", "b": "space", "x": "key_h", "y": "key_m", "select": "escape"})
+                self.assertIn("assets/LICENSE", apk.namelist())
+                manifest = apk.read("AndroidManifest.xml")
+                self.assertIn("com.cpctelera.rvmengine.catdoku".encode("utf-16-le"), manifest)
 
     # -- lives and the cost of hints --------------------------------------------------
     def wrong_cat(self, emu, nth: int):

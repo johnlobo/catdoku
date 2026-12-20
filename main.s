@@ -28,8 +28,11 @@ _main::
     ld bc, #0x0000                ; B = C = firmware colour 0 (black)
     call 0xBC38                   ; SCR SET BORDER
     ;; Initialize disk first (before system init disables firmware); it also
-    ;; keeps the firmware interrupt that fwk_disk_save needs later
+    ;; keeps the firmware interrupt that fwk_disk_save needs later. Not in the
+    ;; version without a disc (common.inc).
+.ifeq CATDOKU_NO_DISK
     call fwk_disk_init
+.endif
 
     ;; Load save file while firmware is still available (creates if missing)
     call save_load
@@ -42,6 +45,11 @@ _main::
     ld hl, #catdoku_game_palette
     ld de, #16
     call cpct_setPalette_asm
+    ;; Border black on the Gate Array too: the firmware applies SCR SET BORDER
+    ;; at its next frame, which the build without a disc (no CATDOKU.SAV to
+    ;; read) never reaches before fwk_project_init turns the firmware off.
+    ld hl, #0x1410                ; L = pen 16 (border), H = hardware black
+    call cpct_setPALColour_asm
 
     ;; Clear screen
     xor a
