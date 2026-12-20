@@ -93,6 +93,9 @@ save_load::
     ld de, #catdoku_save_buffer + 1
     ld bc, #SAVE_BUFFER_SIZE - 1
     ldir
+.ifne CATDOKU_NO_DISK
+    jp _sl_empty                  ; no disc: an empty save (common.inc)
+.endif
     ld hl, #catdoku_save_filename
     ld b, #catdoku_save_filename_len
     ld de, #catdoku_save_buffer
@@ -374,6 +377,9 @@ _sgt_none:
 ;;   Modify: AF, BC, DE, HL, IX, IY.
 ;; ----------------------------------------------------------------------------
 _save_message_show:
+.ifne CATDOKU_NO_DISK
+    ret                           ; no disc: nothing is written, no window
+.endif
     ld ix, #save_msg_window
     ld de, #save_msg_background
     call fwk_window_capture
@@ -392,6 +398,9 @@ _save_message_show:
     jp ui_text_in
 
 _save_message_hide:
+.ifne CATDOKU_NO_DISK
+    ret
+.endif
     ld ix, #save_msg_window
     ld hl, #save_msg_background
     jp fwk_window_restore
@@ -528,6 +537,9 @@ save_drop_resume::
 ;;   it writes. Modifies: AF, BC, DE, HL.
 ;; ----------------------------------------------------------------------------
 _save_write_disk:
+.ifne CATDOKU_NO_DISK
+    ret                           ; no disc: the buffer stays in memory
+.endif
     push ix
     ld ix, #save_descriptor
     call fwk_disk_save
