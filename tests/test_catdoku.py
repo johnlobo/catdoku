@@ -147,6 +147,7 @@ class Emulator(unittest.TestCase):
         self.addCleanup(emu.close)
         emu.load(disk, NOI)
         emu.boot('run"catdoku', "catdoku_save_loaded", 1)
+        emu.write("catdoku_anim_hold", 1)  # still pictures: no blink starts (animation tests undo it)
         emu.run(300)                       # menu drawn
         return emu
 
@@ -950,6 +951,129 @@ class Emulator(unittest.TestCase):
                 self.assertIn("assets/LICENSE", apk.namelist())
                 manifest = apk.read("AndroidManifest.xml")
                 self.assertIn("com.cpctelera.rvmengine.catdoku".encode("utf-16-le"), manifest)
+
+    # -- animations -----------------------------------------------------------------
+    def art(self, small: bool, tile: int):
+        """Pens of a tile of sprites.png / sprites_small.png (0 = transparent)."""
+        from PIL import Image
+        values = json.loads((PROJECT / "assets" / "palette.json").read_text())["values"]
+        level = (0, 128, 255)
+        pen = {}
+        for p, v in enumerate(values):
+            pen.setdefault((level[v // 3 % 3], level[v // 9], level[v % 3]), p)
+        name, w, h = ("sprites_small.png", 10, 12) if small else ("sprites.png", 16, 16)
+        image = Image.open(PROJECT / "assets" / "src" / name).convert("RGB")
+        return [[pen[image.getpixel((tile * w + x, y))] for x in range(w)] for y in range(h)]
+
+    def shows(self, emu, row, col, art):
+        """The cell (row, col) shows the opaque pixels of art."""
+        n, bx, by, cw, ch = self.geometry(emu)
+        screen = self.pens(emu)
+        return all(screen[by + ch * row + y][2 * (bx + cw * col) + x] == p
+                   for y, line in enumerate(art) for x, p in enumerate(line) if p)
+
+    def test_placed_cats_blink_and_open_their_eyes_again(self):
+        for difficulty, item in ((0, 0), (4, 20)):                         # 16x16 and 10x12 cells
+            emu = self.boot()
+            self.open_level(emu, difficulty, item)
+            n = self.byte(emu, "catdoku_n")
+            cats = emu.read("catdoku_cats", 2)
+            r, c = cats[0], cats[1]
+            emu.write("cursor_row", r)
+            emu.write("cursor_col", c)
+            self.tap(emu, "return", 30)                                 # the only cat: it blinks
+            emu.write("cursor_row", (r + 2) % n)                        # cursor away
+            emu.write("game_dirty", 1)
+            emu.run(60)                                                 # full redraw
+            small = n >= 10
+            self.assertTrue(self.shows(emu, r, c, self.art(small, 0)), f"n={n}: open eyes")
+            emu.write("catdoku_anim_hold", 0)
+            emu.write("blink_wait", 1)
+            emu.run(2)
+            self.assertEqual(self.byte(emu, "blink_cell"), r * n + c)
+            self.assertTrue(self.shows(emu, r, c, self.art(small, 2)), f"n={n}: eyes closed")
+            emu.run(common_constant("ANIM_BLINK_FRAMES") + 1)
+            self.assertEqual(self.byte(emu, "blink_cell"), 0xFF)
+            self.assertTrue(self.shows(emu, r, c, self.art(small, 0)), f"n={n}: eyes open again")
+            wait = self.byte(emu, "blink_wait")
+            gap, extra = common_constant("ANIM_BLINK_GAP"), common_constant("ANIM_BLINK_GAP_RANDOM")
+            self.assertTrue(gap - 2 <= wait <= gap + extra, f"next blink in {wait} frames")
+
+    def test_menu_cats_blink_and_the_window_comes_back_as_the_design(self):
+        emu = self.boot()
+        boxes = {(x, y) for x in range(common_constant("MENU_BOX_X"), common_constant("MENU_BOX_X") + common_constant("MENU_BOX_W"))
+                 for y in range(common_constant("MENU_ITEM_Y"), 192)}
+        design = self.design(0)
+        emu.write("catdoku_anim_hold", 0)
+        eyes = {0: {(x, y) for x in range(49, 63) for y in range(86, 92)},      # grey cat
+                1: {(x, y) for x in range(97, 111) for y in range(90, 92)}}     # orange cat
+        seen = set()
+        for _ in range(8):
+            emu.write("menu_blink_wait", 1)
+            emu.run(2)
+            cat = self.byte(emu, "menu_blink_cat")
+            changed = {d for d in self.differences(self.pens(emu), design) if d not in boxes}
+            self.assertTrue(changed, "eyes closed")
+            self.assertLessEqual(changed, eyes[cat], f"only the eyes of cat {cat} change")
+            seen.add(cat)
+            emu.run(common_constant("ANIM_BLINK_FRAMES") + 1)
+            self.assertEqual([d for d in self.differences(self.pens(emu), design) if d not in boxes], [],
+                             f"cat {cat} opens its eyes: the background again")
+        self.assertEqual(seen, {0, 1}, "both cats blink")
+
+    def test_the_cats_hop_in_a_wave_before_level_complete(self):
+        emu = self.boot()
+        self.open_level(emu)
+        n = self.byte(emu, "catdoku_n")
+        cats = emu.read("catdoku_cats", 2 * n)
+        for i in range(n - 1):
+            emu.write("cursor_row", cats[2 * i])
+            emu.write("cursor_col", cats[2 * i + 1])
+            self.tap(emu, "return", 20)
+        emu.write("cursor_row", cats[2 * n - 2])
+        emu.write("cursor_col", cats[2 * n - 1])
+        emu.key(*KEYS["return"], True)
+        emu.run(4)
+        emu.key(*KEYS["return"], False)
+        for _ in range(100):
+            if self.byte(emu, "game_state") == common_constant("STATE_WAVE"):
+                break
+            emu.run(1)
+        else:
+            self.fail("no wave after the last cat")
+        seconds = self.word(emu, "game_timer_seconds")
+        order = sorted((cats[2 * i], cats[2 * i + 1]) for i in range(n))  # reading order
+        cursor = (self.byte(emu, "cursor_row"), self.byte(emu, "cursor_col"))   # its corners cover the cat
+        up, normal = self.art(False, 3), self.art(False, 0)
+        step, hop = common_constant("WAVE_STEP"), common_constant("WAVE_HOP")
+        hopped = []
+
+        def check(k):
+            # the drawing of wave frame k is over once frame k + 1 has begun
+            if k % step == 0 and k // step < n:
+                r, c = order[k // step]
+                if (r, c) != cursor and k + 1 < step * (k // step) + hop:
+                    self.assertTrue(self.shows(emu, r, c, up), f"cat {k // step} up after frame {k}")
+                hopped.append((r, c))
+            if k >= hop and (k - hop) % step == 0 and (k - hop) // step < n:
+                r, c = order[(k - hop) // step]
+                if (r, c) != cursor:
+                    self.assertTrue(self.shows(emu, r, c, normal), f"cat {(k - hop) // step} down after frame {k}")
+
+        started = self.byte(emu, "wave_frame")                         # frame 0 may have begun
+        previous = started - 1 if started else None
+        for _ in range(4 * (step * n + hop + common_constant("WAVE_PAUSE"))):
+            if self.byte(emu, "game_state") != common_constant("STATE_WAVE"):
+                break
+            emu.run(1)
+            k = self.byte(emu, "wave_frame") - 1
+            if previous is not None and k != previous:
+                check(previous)
+            previous = k
+        self.assertEqual(hopped, order, "every cat hops, in reading order")
+        self.assertEqual(self.word(emu, "game_timer_seconds"), seconds, "the clock is stopped")
+        emu.run(200)
+        self.assertEqual(self.byte(emu, "game_state"), common_constant("STATE_VICTORY"))
 
     # -- lives and the cost of hints --------------------------------------------------
     def wrong_cat(self, emu, nth: int):

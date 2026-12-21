@@ -54,6 +54,14 @@ sprite_cat_desc:: .dw catdoku_cat_pixels, 0, 0
     .db 8, 16                     ; width (bytes), height (lines): .db, not .dw
 sprite_mark_desc:: .dw catdoku_mark_pixels, 0, 0
     .db 8, 16
+sprite_anim_desc: .dw catdoku_cat_blink_pixels, 0, 0
+    .db 8, 16                     ; blink and hop frames (_game_cat_frame)
+catdoku_anim_hold:: .db 0         ; 1: no new blink starts (tests take still pictures)
+rng_seed: .db 0x5A
+blink_cell:: .db 0xFF              ; cell with closed eyes (0xFF: none) and its frames
+blink_left:: .db 0
+blink_wait:: .db ANIM_BLINK_GAP    ; frames until the next blink
+wave_frame:: .db 0                 ; victory wave
 cell_pos: .dw 0, 0                ; screen X (bytes), Y (lines) of the cell being drawn
 game_timer_start:: .dw 0
 game_timer_now:: .dw 0
@@ -176,6 +184,7 @@ _gu_time_expired:
     ret                           ; leave game_dirty for main_timeup
 _gu_time_ok:
     call _game_hint_blink
+    call _game_anim_blink
     ;; Handle input: any other key ends a hint first
     call _game_move_keys
     ld b, a
@@ -414,9 +423,29 @@ _gu_check_win:
     call board_check_win
     or a
     jr z, _gu_render
-    ;; Victory!
+    ;; Victory: first the cats hop in a wave (STATE_WAVE, game_wave_update),
+    ;; then game_finish_win saves and shows LEVEL COMPLETE!. The clock is
+    ;; stopped: game_update no longer runs.
     ld a, #1
     ld (game_won), a
+    call _game_hint_end
+    call _game_blink_stop
+    xor a
+    ld (wave_frame), a
+    ld a, #SFX_VICTORY
+    ld b, #20
+    ld c, #0
+    call fwk_audio_play_sfx
+    ld a, #STATE_WAVE
+    ld (game_state), a
+    ret
+
+;; ----------------------------------------------------------------------------
+;; game_finish_win
+;;   After the wave: previous best, save, then the victory screen.
+;;   Modifies: AF, BC, DE, HL, IX, IY.
+;; ----------------------------------------------------------------------------
+game_finish_win::
     ld a, #1
     ld (game_dirty), a
     ;; Previous best, for the victory screen (before save_write keeps the best)
@@ -442,11 +471,6 @@ _gu_new_best:
     ld a, (current_level_id)
     ld hl, (game_timer_seconds)
     call save_write
-    ;; Play victory sound
-    ld a, #SFX_VICTORY
-    ld b, #20
-    ld c, #0
-    call fwk_audio_play_sfx
     ld a, #STATE_VICTORY
     ld (game_state), a
     ret                           ; leave game_dirty for main_victory
@@ -1729,3 +1753,240 @@ str_hint_fit_in: .asciz " FIT IN "
 str_hint_row: .asciz "ROW"
 str_hint_column: .asciz "COLUMN"
 str_hint_region: .asciz "REGION"
+
+;; ----------------------------------------------------------------------------
+;; Animations
+;;   game_rand: Out A = next pseudo-random byte (x * 5 + 1 mod 256, full
+;;   period). Preserves BC.
+;;   _game_cat_frame: In B, C = cell, A = 0 eyes closed, 1 hop. Draws that
+;;   frame of the cat (the cell's size) over the cell. Preserves BC.
+;;   _game_nth_cat: In A = k. Out B, C = the cell of the k-th cat, reading
+;;   order. Modifies: AF, BC, DE, HL.
+;;   _game_anim_blink: once per frame while playing. Every ANIM_BLINK_GAP +
+;;   0..ANIM_BLINK_GAP_RANDOM frames a placed cat, at random, closes its eyes
+;;   for ANIM_BLINK_FRAMES; not while a hint blinks nor with
+;;   catdoku_anim_hold. _game_blink_stop opens them at once.
+;;   game_wave_update: STATE_WAVE, once per frame: cat k hops from frame
+;;   WAVE_STEP * k for WAVE_HOP frames; WAVE_PAUSE frames after the last one,
+;;   game_finish_win.
+;; ----------------------------------------------------------------------------
+game_rand::
+    push bc
+    ld a, (rng_seed)
+    ld b, a
+    add a, a
+    add a, a
+    add a, b
+    inc a
+    ld (rng_seed), a
+    pop bc
+    ret
+
+;; game_anim_reset: a new level starts with no blink pending (menu_start_level).
+game_anim_reset::
+    ld a, #0xFF
+    ld (blink_cell), a
+    ld a, #ANIM_BLINK_GAP
+    ld (blink_wait), a
+    ret
+
+_game_cat_frame:
+    push bc
+    ld hl, #anim_frames_big
+    ld e, a
+    ld a, (board_cell_w)
+    cp #8
+    jr z, _gcf_table
+    ld hl, #anim_frames_small
+_gcf_table:
+    ld a, e
+    add a, a
+    ld e, a
+    ld d, #0
+    add hl, de
+    ld e, (hl)
+    inc hl
+    ld d, (hl)
+    ld (sprite_anim_desc), de
+    ld a, (board_cell_w)
+    ld (sprite_anim_desc + FWK_SPRITE_WIDTH), a
+    ld a, (board_cell_h)
+    ld (sprite_anim_desc + FWK_SPRITE_HEIGHT), a
+    pop bc
+    push bc
+    call board_cell_xy
+    ld ix, #sprite_anim_desc
+    ld FWK_SPRITE_X(ix), d
+    ld FWK_SPRITE_X + 1(ix), #0
+    ld FWK_SPRITE_Y(ix), e
+    ld FWK_SPRITE_Y + 1(ix), #0
+    call fwk_sprite_draw_masked
+    pop bc
+    ret
+
+anim_frames_big: .dw catdoku_cat_blink_pixels, catdoku_cat_hop_pixels
+anim_frames_small: .dw catdoku_cat_small_blink_pixels, catdoku_cat_small_hop_pixels
+
+_game_nth_cat:
+    ld d, a                       ; D = cats still to skip
+    ld b, #0
+_gnc_row:
+    ld c, #0
+_gnc_col:
+    push de
+    call board_get_mark
+    pop de
+    cp #CELL_CAT
+    jr nz, _gnc_next
+    ld a, d
+    or a
+    ret z
+    dec d
+_gnc_next:
+    inc c
+    ld a, (catdoku_n)
+    cp c
+    jr nz, _gnc_col
+    inc b
+    cp b
+    jr nz, _gnc_row
+    ret
+
+;; Puts the cursor back when it is on cell (B, C). Preserves BC.
+_game_cursor_if_on:
+    ld a, (cursor_row)
+    cp b
+    ret nz
+    ld a, (cursor_col)
+    cp c
+    ret nz
+    push bc
+    call _game_render_cursor
+    pop bc
+    ret
+
+_game_anim_blink:
+    ld a, (blink_cell)
+    cp #0xFF
+    jr z, _gab_wait
+    ld hl, #blink_left
+    dec (hl)
+    ret nz
+_game_blink_stop:
+    ld a, (blink_cell)
+    cp #0xFF
+    ret z
+    call _game_cell_rc            ; B, C
+    call _game_redraw_cell        ; the cat with its eyes open
+    call _game_cursor_if_on
+    ld a, #0xFF
+    ld (blink_cell), a
+    jr _gab_schedule
+_gab_wait:
+    ld hl, #blink_wait
+    dec (hl)
+    ret nz
+    ld a, (catdoku_anim_hold)
+    or a
+    jr nz, _gab_schedule
+    ld a, (hint_active)
+    or a
+    jr nz, _gab_schedule
+    ld a, (catdoku_found_cnt)
+    or a
+    jr z, _gab_schedule
+    ld b, a                       ; k = random mod cats placed
+    call game_rand
+_gab_mod:
+    cp b
+    jr c, _gab_pick
+    sub b
+    jr _gab_mod
+_gab_pick:
+    call _game_nth_cat            ; B, C
+    ld a, b                       ; blink_cell = row * n + col
+    ld e, c
+    ld d, a
+    ld a, (catdoku_n)
+    ld h, a
+    xor a
+_gab_index:
+    dec d
+    jp m, _gab_index_done
+    add a, h
+    jr _gab_index
+_gab_index_done:
+    add a, e
+    ld (blink_cell), a
+    ld a, #ANIM_BLINK_FRAMES
+    ld (blink_left), a
+    xor a                         ; eyes closed
+    call _game_cat_frame
+    jp _game_cursor_if_on
+_gab_schedule:
+    call game_rand
+    and #ANIM_BLINK_GAP_RANDOM
+    add a, #ANIM_BLINK_GAP
+    ld (blink_wait), a
+    ret
+
+game_wave_update::
+    ld a, (wave_frame)
+    inc a
+    ld (wave_frame), a
+    dec a
+    ;; a cat goes up: frame = WAVE_STEP * k
+    call _gwu_div
+    jr nz, _gwu_down
+    ld hl, #catdoku_n
+    cp (hl)
+    jr nc, _gwu_down
+    call _game_nth_cat
+    call _game_fill_cell
+    ld a, #1                      ; hop
+    call _game_cat_frame
+    call _game_cursor_if_on
+_gwu_down:
+    ;; and comes down WAVE_HOP frames later
+    ld a, (wave_frame)
+    dec a
+    sub #WAVE_HOP
+    jr c, _gwu_end
+    call _gwu_div
+    jr nz, _gwu_end
+    ld hl, #catdoku_n
+    cp (hl)
+    jr nc, _gwu_end
+    call _game_nth_cat
+    call _game_redraw_cell
+    call _game_cursor_if_on
+_gwu_end:
+    ;; done WAVE_PAUSE frames after the last cat came down
+    ld a, (catdoku_n)
+    dec a
+    ld b, a
+    xor a
+_gwu_last:
+    add a, #WAVE_STEP
+    djnz _gwu_last                ; A = WAVE_STEP * (n - 1): the last cat goes up
+    add a, #WAVE_HOP + WAVE_PAUSE
+    ld b, a
+    ld a, (wave_frame)
+    cp b
+    ret c
+    jp game_finish_win
+
+;; In A = frame. Out: Z if a multiple of WAVE_STEP, A = frame / WAVE_STEP.
+_gwu_div:
+    ld b, #0
+_gwud_loop:
+    cp #WAVE_STEP
+    jr c, _gwud_done
+    sub #WAVE_STEP
+    inc b
+    jr _gwud_loop
+_gwud_done:
+    or a
+    ld a, b
+    ret
+

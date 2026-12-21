@@ -68,6 +68,7 @@ menu_paw: .db 0x50, 0xA8, 0x20, 0x70, 0x70
 ;;   Handles menu navigation and input
 ;; ----------------------------------------------------------------------------
 menu_update::
+    call _menu_anim
     ;; Handle input
     ld a, (fwk_input_pressed)
     bit 0, a            ; UP
@@ -186,6 +187,7 @@ _mu_check_dirty:
     ret z
     xor a
     ld (menu_dirty), a
+    ld (menu_blink_left), a       ; the background has the eyes open
     ld a, #UI_BG_MENU
     call ui_show_background
     ;; CONTINUE is grey, and never selected, while nothing is completed
@@ -331,6 +333,7 @@ menu_start_level::
     ld (cursor_col), a
     ld a, #1
     ld (game_lives), a
+    call game_anim_reset
     ld a, (current_level_id)
     call board_load_level
     ld a, #STATE_GAME
@@ -925,3 +928,107 @@ menu_text_centred::
     ld b, #0
     ld d, #160
     jp ui_text_in
+
+;; ----------------------------------------------------------------------------
+;; _menu_anim
+;;   The two cats of the shop window (ui_menu.png) blink: every MENU_BLINK_GAP
+;;   + 0..ANIM_BLINK_GAP_RANDOM frames one of them, at random, closes its eyes
+;;   for ANIM_BLINK_FRAMES. Each state is a table of rectangles (x, y, width,
+;;   height, pen; 0xFF ends) that repaints the pixels of the eyes: the open
+;;   tables give back the pixels of the background exactly. Not while the
+;;   menu is about to be redrawn, nor with catdoku_anim_hold.
+;;   Modifies: AF, BC, DE, HL.
+;; ----------------------------------------------------------------------------
+_menu_anim:
+    ld a, (menu_dirty)
+    or a
+    ret nz
+    ld a, (menu_blink_left)
+    or a
+    jr z, _ma_wait
+    dec a
+    ld (menu_blink_left), a
+    ret nz
+    ld hl, #menu_eyes_open        ; open again
+    call _ma_eyes
+    jr _ma_schedule
+_ma_wait:
+    ld hl, #menu_blink_wait
+    dec (hl)
+    ret nz
+    ld a, (catdoku_anim_hold)
+    or a
+    jr nz, _ma_schedule
+    call game_rand
+    rlca                          ; the top bit: the low bit of x*5+1 alternates
+    and #1
+    ld (menu_blink_cat), a
+    ld hl, #menu_eyes_closed
+    call _ma_eyes
+    ld a, #ANIM_BLINK_FRAMES
+    ld (menu_blink_left), a
+    ret
+_ma_schedule:
+    call game_rand
+    and #ANIM_BLINK_GAP_RANDOM
+    add a, #MENU_BLINK_GAP
+    ld (menu_blink_wait), a
+    ret
+
+;; HL = table of two entries (grey cat, orange cat): draws the rectangles of
+;; the cat in menu_blink_cat.
+_ma_eyes:
+    ld a, (menu_blink_cat)
+    add a, a
+    ld e, a
+    ld d, #0
+    add hl, de
+    ld e, (hl)
+    inc hl
+    ld d, (hl)
+    ex de, hl
+_ma_rect:
+    ld a, (hl)
+    cp #0xFF
+    ret z
+    ld b, a
+    inc hl
+    ld c, (hl)
+    inc hl
+    ld d, (hl)
+    inc hl
+    ld e, (hl)
+    inc hl
+    ld a, (hl)
+    inc hl
+    push hl
+    call ui_rect
+    pop hl
+    jr _ma_rect
+
+menu_blink_wait:: .db MENU_BLINK_GAP
+menu_blink_left:: .db 0
+menu_blink_cat:: .db 0
+menu_eyes_closed: .dw menu_grey_closed, menu_orange_closed
+menu_eyes_open: .dw menu_grey_open, menu_orange_open
+;; Grey cat: each eye is 2 pixels wide, dark blue on lines 86-87 and black on
+;; 88-91; closed, grey fur with a black lid 4 pixels wide on lines 90-91.
+menu_grey_closed:
+    .db 50, 86, 2, 4, PEN_GREY,   49, 90, 4, 2, PEN_BLACK
+    .db 60, 86, 2, 4, PEN_GREY,   59, 90, 4, 2, PEN_BLACK
+    .db 0xFF
+menu_grey_open:
+    .db 49, 90, 4, 2, PEN_GREY,   50, 86, 2, 2, PEN_DARK_BLUE,   50, 88, 2, 4, PEN_BLACK
+    .db 59, 90, 4, 2, PEN_GREY,   60, 86, 2, 2, PEN_DARK_BLUE,   60, 88, 2, 4, PEN_BLACK
+    .db 0xFF
+;; Orange cat: each eye is black, 2x2 on lines 90-91; closed, orange fur and
+;; a black lid 4 pixels wide on line 91.
+menu_orange_closed:
+    .db 98, 90, 2, 1, PEN_ORANGE,   97, 91, 4, 1, PEN_BLACK
+    .db 108, 90, 2, 1, PEN_ORANGE,  107, 91, 4, 1, PEN_BLACK
+    .db 0xFF
+menu_orange_open:
+    .db 97, 91, 4, 1, PEN_ORANGE,   98, 90, 2, 2, PEN_BLACK
+    .db 107, 91, 4, 1, PEN_ORANGE,  108, 90, 2, 2, PEN_BLACK
+    .db 0xFF
+

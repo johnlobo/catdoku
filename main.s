@@ -100,6 +100,8 @@ main_loop:
     jp z, main_confirm_new
     cp #STATE_LIFE_LOST
     jp z, main_life_lost
+    cp #STATE_WAVE
+    jp z, main_wave
     jr main_loop
 
 main_menu:
@@ -121,6 +123,11 @@ main_confirm_new:
 main_game:
     call game_update
     jr main_loop
+
+main_wave:
+    ;; The level is solved: the cats hop in a wave, then game_finish_win
+    call game_wave_update
+    jp main_loop
 
 main_victory:
     ;; Drawn once (game_dirty is set by the win): the title, the time, the
