@@ -80,6 +80,7 @@ main_loop:
     call fwk_system_wait_frame
     call fwk_input_update
     call music_check_key          ; M: music on/off, on every screen
+    call music_update             ; song or silence, as the state asks
 
     ld a, (game_state)
     cp #STATE_MENU

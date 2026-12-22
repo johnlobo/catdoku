@@ -23,7 +23,8 @@ CATDOKU_NO_DISK = 0
 .globl fwk_zx7b_unpack
 .globl fwk_disk_init, fwk_disk_load, fwk_disk_save
 .globl fwk_audio_init_music, fwk_audio_init_sfx, fwk_audio_start, fwk_audio_stop, fwk_audio_play_sfx
-.globl audio_songStart, audio_sfxSoundEffects, catdoku_silence
+.globl audio_songStart, audio_sfxSoundEffects
+.globl music_sfx, music_update, music_hold
 .globl fwk_audio_active, music_init, music_toggle, music_check_key, menu_draw_item, save_get_music, save_toggle_music, cpct_isKeyPressed_asm
 .globl board_cell_w, board_cell_h, board_cell_xy, board_mul, board_x, board_y
 .globl board_load_level, board_get_cell, board_set_cell, board_check_win, board_get_hint, board_get_mark
@@ -205,11 +206,19 @@ CURSOR_MARK_PEN = PEN_YELLOW            ; row and column marks outside the board
 CURSOR_SHADOW_PEN = PEN_BLACK         ; cursor shadow, one pixel right and down
 
 ;; ---- Audio SFX ids ----
-SFX_CAT = 0
-SFX_MARK = 1
-SFX_ERROR = 2
-SFX_VICTORY = 3
-SFX_NAV = 4
+;; The player counts from 1 (0 is not an effect): the order of the effects in
+;; generated/catdoku_sfx.s. music_sfx plays them (frames and channel: music.s).
+SFX_CAT = 1
+SFX_MARK = 2
+SFX_ERROR = 3
+SFX_VICTORY = 4
+SFX_ERASE = 5
+SFX_HINT = 6
+SFX_TICK = 7
+SFX_LOST = 8
+SFX_NAV = SFX_MARK                 ; menus
+SFX_COUNT = 8
+SFX_TICK_SECONDS = 10              ; the last seconds of the time limit tick
 
 ;; ---- Palette (fixed, 16 hardware colours) ----
 ;; Defined in main.s to avoid multiple definitions

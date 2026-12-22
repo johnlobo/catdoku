@@ -174,6 +174,8 @@ _gu_diff_done:
 _gu_time_expired:
     ld a, (current_level_id)      ; a resumed game ends here: forget it
     call save_forget_resume
+    ld a, #SFX_LOST
+    call music_sfx
     ld a, #STATE_TIMEUP
     ld (game_state), a
     ld a, #1
@@ -183,6 +185,17 @@ _gu_time_expired:
     ld (game_timer_start + 1), a
     ret                           ; leave game_dirty for main_timeup
 _gu_time_ok:
+    ;; HL = seconds - limit (negative): the last ones tick, once each
+    ld a, (seconds_dirty)
+    or a
+    jr z, _gu_no_tick
+    inc h
+    jr nz, _gu_no_tick            ; more than 256 s left
+    ld a, l
+    cp #256 - SFX_TICK_SECONDS
+    ld a, #SFX_TICK
+    call nc, music_sfx
+_gu_no_tick:
     call _game_hint_blink
     call _game_anim_blink
     ;; Handle input: any other key ends a hint first
@@ -285,9 +298,7 @@ _gu_cat:
     call board_set_cell
     call _game_redraw_cursor_cell
     ld a, #SFX_ERROR
-    ld b, #5
-    ld c, #2
-    call fwk_audio_play_sfx
+    call music_sfx
     xor a
     ld (game_timer_start), a      ; the clock stops while the window is up
     ld (game_timer_start + 1), a
@@ -299,10 +310,8 @@ _gu_cat:
 _gu_cat_lost:
     ld a, (current_level_id)
     call save_forget_resume
-    ld a, #SFX_ERROR
-    ld b, #5
-    ld c, #2
-    call fwk_audio_play_sfx
+    ld a, #SFX_LOST
+    call music_sfx
     xor a
     ld (game_timer_start), a      ; stop the timer
     ld (game_timer_start + 1), a
@@ -313,9 +322,7 @@ _gu_cat_lost:
     ret
 _gu_cat_ok:
     ld a, #SFX_CAT
-    ld b, #15
-    ld c, #0
-    call fwk_audio_play_sfx
+    call music_sfx
     call _game_auto_mark
 
 _gu_mark:
@@ -334,12 +341,17 @@ _gu_mark:
     jr nz, _gu_mark_set
     ld d, #CELL_EMPTY
 _gu_mark_set:
+    push de
     call board_set_cell
     call _game_redraw_cursor_cell
+    pop de
+    ld a, d
+    cp #CELL_MARK
     ld a, #SFX_MARK
-    ld b, #10
-    ld c, #1
-    call fwk_audio_play_sfx
+    jr z, _gu_mark_sound
+    ld a, #SFX_ERASE
+_gu_mark_sound:
+    call music_sfx
 
 _gu_hint:
     ld a, (fwk_input_pressed)
@@ -374,6 +386,8 @@ _gu_hint_x:
     pop bc
     call _game_redraw_cell
     call _game_render_cursor
+    ld a, #SFX_MARK
+    call music_sfx
     jr _gu_back
 _gu_hint_new:
     call hint_find
@@ -399,6 +413,8 @@ _gu_hint_cost:
     ld (hint_toggles), a
     ld a, #0xFF
     ld (hint_pos), a
+    ld a, #SFX_HINT
+    call music_sfx
     call _game_hint_text
 
 _gu_back:
@@ -433,9 +449,7 @@ _gu_check_win:
     xor a
     ld (wave_frame), a
     ld a, #SFX_VICTORY
-    ld b, #20
-    ld c, #0
-    call fwk_audio_play_sfx
+    call music_sfx
     ld a, #STATE_WAVE
     ld (game_state), a
     ret
@@ -1768,7 +1782,7 @@ str_hint_region: .asciz "REGION"
 ;;   catdoku_anim_hold. _game_blink_stop opens them at once.
 ;;   game_wave_update: STATE_WAVE, once per frame: cat k hops from frame
 ;;   WAVE_STEP * k for WAVE_HOP frames; WAVE_PAUSE frames after the last one,
-;;   game_finish_win.
+;;   and once SFX_VICTORY is over, game_finish_win.
 ;; ----------------------------------------------------------------------------
 game_rand::
     push bc
@@ -1974,6 +1988,9 @@ _gwu_last:
     ld a, (wave_frame)
     cp b
     ret c
+    ld a, (music_hold)            ; the disc write would cut the victory tune
+    or a
+    ret nz
     jp game_finish_win
 
 ;; In A = frame. Out: Z if a multiple of WAVE_STEP, A = frame / WAVE_STEP.

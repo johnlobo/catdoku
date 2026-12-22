@@ -113,9 +113,7 @@ _mu_enter:
     call _menu_draw_item
     call save_write_settings
     ld a, #SFX_NAV
-    ld b, #10
-    ld c, #1
-    jp fwk_audio_play_sfx
+    jp music_sfx
 ;; MUSIC: on/off (music_toggle redraws this item), kept on the disc
 _mu_music:
     call music_toggle
@@ -253,9 +251,7 @@ _ls_diff_ok:
     ld (menu_dirty), a
     ld (ls_partial), a
     ld a, #SFX_NAV
-    ld b, #10
-    ld c, #1
-    jp fwk_audio_play_sfx
+    jp music_sfx
 _ls_move:
     ld a, (level_select_item)
     ld c, a
@@ -304,9 +300,7 @@ _ls_not_down:
     call _ls_draw_item
     call _ls_draw_best
     ld a, #SFX_NAV
-    ld b, #10
-    ld c, #1
-    jp fwk_audio_play_sfx
+    jp music_sfx
 
 _ls_start:
     ld a, (level_select_item)
