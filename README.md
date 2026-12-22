@@ -12,7 +12,7 @@ El objetivo: colocar n gatos, uno por región, fila y columna, sin que dos se to
 - **ESPACIO**: poner o quitar una X (casilla descartada). Sobre un gato no hace nada.
 - **H**: pista (ver abajo). Un segundo H lleva el selector a la casilla, o pone la X en una pista de "probar y descartar".
 - **ESC**: volver a la selección de nivel. La partida se guarda en `CATDOKU.SAV` y CONTINUE la retoma.
-- **M**: música sí/no, en cualquier pantalla (también la opción MUSIC del menú). Los efectos siguen sonando.
+- **M**: música sí/no, en cualquier pantalla (también la opción MUSIC del menú). Suena en los menús y con la partida parada; los efectos siguen sonando.
 
 ## Pistas
 Las X son notas del jugador y nunca se comprueban: solo se comprueba un gato al ponerlo. La pista no avisa de una X mal puesta y razona como si esa X no estuviera (`h_marks` en `hint.s`), así que nunca señala una casilla falsa por culpa de ella.
@@ -66,7 +66,12 @@ Las pantallas siguen `docs/maqueta.png` (menú, selección de nivel y partida), 
 - `catdoku_anim_hold = 1` impide que empiecen parpadeos nuevos. Lo usan las pruebas para tomar capturas fijas.
 
 ## MUSIC
-Opción del menú principal (RETURN la activa o desactiva y la guarda en `CATDOKU.SAV`); la tecla M hace lo mismo en cualquier pantalla y se guarda con la siguiente escritura del fichero. El reproductor AKG toca música y efectos juntos, así que con la música apagada sigue funcionando con `catdoku_silence`, una subcanción de pistas vacías escrita a mano al final de `generated/catdoku_music.s` (`music.s`): los efectos siguen sonando.
+La canción y los efectos son los de CatDokuApp, la versión para móvil.
+
+- **Canción:** suena en los menús y con la partida parada (vida perdida, GAME OVER, TIME UP y LEVEL COMPLETE!), siempre desde el principio. Mientras se juega solo suenan los efectos. `music_update` hace el cambio en cada frame según `game_state`, y espera a que acabe el efecto que esté sonando.
+- **Efectos** (`SFX_*` en `common.inc`): gato, X, quitar X, pista, gato equivocado, victoria, derrota (GAME OVER y TIME UP) y un tic en cada uno de los últimos 10 segundos. Se tocan con `music_sfx`. El reproductor los numera desde 1: el 0 no es un efecto.
+- **MUSIC:** la opción del menú principal (RETURN la activa o desactiva y la guarda en `CATDOKU.SAV`) y la tecla M, en cualquier pantalla, apagan la canción; lo que cambia M se guarda con la siguiente escritura del fichero. El reproductor AKG toca música y efectos juntos, así que sin canción sigue funcionando con `catdoku_silence`, una canción de pistas vacías (`music.s`): los efectos siguen sonando.
+- **Cambiarlos:** `assets/audio/` tiene los ficheros de Arkos Tracker 3 y `generated/catdoku_music.s` y `catdoku_sfx.s` son su exportación. Los cuatro salen de `music/cpc/` de CatDokuApp (`npm run music`) y se copian sin tocar. Si cambia la duración o el orden de los efectos, hay que actualizar `music_sfx_table` y `SFX_*`; un test lo comprueba.
 
 ## AUTO MARK
 Opción del menú principal (RETURN la activa o desactiva; se guarda en `CATDOKU.SAV`). Al poner un gato correcto, marca con X las casillas vacías de su fila, su columna, su región y sus 8 vecinas.
@@ -80,7 +85,8 @@ Opción del menú principal (RETURN la activa o desactiva; se guarda en `CATDOKU
 - `ui.s` - Fondos, cajas y texto con la fuente de la maqueta
 - `hint.s` - Pistas (modelo de referencia en `tests/hint_model.py`)
 - `common.inc` - Constantes y definiciones compartidas
-- `assets/` - Sprites, fondos, fuente (PNG) y paleta
+- `music.s` - Canción, silencio y efectos
+- `assets/` - Sprites, fondos, fuente (PNG), paleta y sonido (Arkos Tracker 3)
 - `generated/` - Niveles y fondos comprimidos, fuente, música y efectos
 - `docs/maqueta.png` - Diseño de referencia de las pantallas
 
@@ -106,7 +112,7 @@ python3 scripts/build_apk.py --version-code 2 --version-name 1.1
 - **Firma:** la clave está fuera del repositorio, en `~/.catdoku/catdoku-android.jks` (contraseña en `catdoku-android.pass`, modo 600, o en `CATDOKU_KEYSTORE_PASS`). Se crea la primera vez. Guarda una copia: una actualización de la app debe firmarse con la misma clave.
 
 ## Pruebas
-`tests/test_catdoku.py` contiene comprobaciones en el host (tabla de niveles, constantes, las tres copias de la paleta, `generated/catdoku_ui.s` al día) y partidas automáticas en BluePixel headless: menú y selección de nivel iguales píxel a píxel a la maqueta (salvo los ":"), la huella que sigue a la selección, niveles completados en verde solo en su dificultad, pistas iguales al modelo, segundo H, ESC y CONTINUE con la partida guardada, olvidarla al perder, la migración de la versión 2, AUTO MARK, guardado tras reiniciar, reglas, repetición de cursor, centrado de los cinco tamaños y del tiempo, NEW GAME/CONTINUE, la migración de un `CATDOKU.SAV` de versión 1, el reloj (4 cifras, sin desbordar el contador de frames de 16 bits), el límite de tiempo de cada dificultad, la pantalla de victoria (NEW BEST!/BEST:n, RETURN al nivel siguiente, ESC a la selección), el selector (sombra y marcas) y los títulos a doble altura, la vida (ventana, X, reloj parado, segundo fallo), el coste de las pistas (15, 30, 45), las vidas y pistas de la partida guardada la migración de la versión 3, la renumeración a 160 niveles de la versión 4, la tecla M y la opción MUSIC (silencio con la música apagada y efectos que siguen sonando, leído del audio del emulador). Las animaciones: parpadeo de un gato colocado (16x16 y 10x12) y vuelta a los ojos abiertos, parpadeo de los dos gatos del menú con el fondo intacto después, y la ola al ganar (cada gato sube y baja en su frame, en orden de lectura, con el reloj parado). También: la compilación sin disco arranca desde una instantánea en un CPC 464 sin disco (menú, borde negro, ESC, CONTINUE), el zipalign en Python y, con Java y la licencia aceptada, el APK (instantánea, teclas táctiles, identificador, firma verificada).
+`tests/test_catdoku.py` contiene comprobaciones en el host (tabla de niveles, constantes, las tres copias de la paleta, `generated/catdoku_ui.s` al día) y partidas automáticas en BluePixel headless: menú y selección de nivel iguales píxel a píxel a la maqueta (salvo los ":"), la huella que sigue a la selección, niveles completados en verde solo en su dificultad, pistas iguales al modelo, segundo H, ESC y CONTINUE con la partida guardada, olvidarla al perder, la migración de la versión 2, AUTO MARK, guardado tras reiniciar, reglas, repetición de cursor, centrado de los cinco tamaños y del tiempo, NEW GAME/CONTINUE, la migración de un `CATDOKU.SAV` de versión 1, el reloj (4 cifras, sin desbordar el contador de frames de 16 bits), el límite de tiempo de cada dificultad, la pantalla de victoria (NEW BEST!/BEST:n, RETURN al nivel siguiente, ESC a la selección), el selector (sombra y marcas) y los títulos a doble altura, la vida (ventana, X, reloj parado, segundo fallo), el coste de las pistas (15, 30, 45), las vidas y pistas de la partida guardada la migración de la versión 3, la renumeración a 160 niveles de la versión 4, la tecla M y la opción MUSIC (silencio con la música apagada y efectos que siguen sonando, leído del audio del emulador), la canción en los menús y con la partida parada, el silencio al jugar, los efectos y su duración, el reloj de los últimos 10 segundos y la melodía de victoria entera antes de guardar. Las animaciones: parpadeo de un gato colocado (16x16 y 10x12) y vuelta a los ojos abiertos, parpadeo de los dos gatos del menú con el fondo intacto después, y la ola al ganar (cada gato sube y baja en su frame, en orden de lectura, con el reloj parado). También: la compilación sin disco arranca desde una instantánea en un CPC 464 sin disco (menú, borde negro, ESC, CONTINUE), el zipalign en Python y, con Java y la licencia aceptada, el APK (instantánea, teclas táctiles, identificador, firma verificada).
 
 ```sh
 python3 -m unittest discover -s tests -v

@@ -97,6 +97,27 @@ class HostChecks(unittest.TestCase):
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_the_effects_match_the_arkos_song(self):
+        # common.inc numbers the effects from 1, as the player does, and music.s
+        # keeps their frames: both must follow assets/audio/catdoku-efectos.aks,
+        # which generated/catdoku_sfx.s was exported from.
+        import xml.etree.ElementTree as ElementTree
+        import zipfile
+        with zipfile.ZipFile(PROJECT / "assets" / "audio" / "catdoku-efectos.aks") as archive:
+            song = ElementTree.fromstring(archive.read(archive.namelist()[0]))
+        effects = [(i.findtext("name"), int(i.findtext("endIndex")) + 1)
+                   for i in song.find("instruments") if i.findtext("isSfxExported") == "true"]
+        names = {"SFX_CAT": "gato", "SFX_MARK": "marca", "SFX_ERROR": "error", "SFX_VICTORY": "victoria",
+                 "SFX_ERASE": "borrar", "SFX_HINT": "pista", "SFX_TICK": "reloj", "SFX_LOST": "derrota"}
+        self.assertEqual(common_constant("SFX_COUNT"), len(effects))
+        self.assertEqual({common_constant(name): effect for name, effect in names.items()},
+                         {index + 1: name for index, (name, _) in enumerate(effects)})
+        table = (PROJECT / "music.s").read_text().split("music_sfx_table:", 1)[1].split("catdoku_silence:", 1)[0]
+        frames = [int(m) for m in re.findall(r"^\s+\.db (\d+), [01]\b", table, re.M)]
+        self.assertEqual(frames, [length for _, length in effects])
+        exported = (PROJECT / "generated" / "catdoku_sfx.s").read_text()
+        self.assertEqual(len(re.findall(r"^\s+\.dw audio_sfxSoundEffects_Sound\d+", exported, re.M)), len(effects))
+
     def test_zipalign_aligns_stored_entries_and_keeps_the_contents(self):
         # scripts/build_apk.py aligns the APK in Python (CPCtelera's zipalign32 is
         # a 32-bit binary): stored entries on 4 bytes, stored .so on 4096.
@@ -859,6 +880,80 @@ class Emulator(unittest.TestCase):
         again = self.boot(self.export(emu))
         self.assertEqual(self.byte(again, "catdoku_save_buffer + 7") & 0x40, 0, "M again: music on, written by ESC")
         self.assertNotEqual(self.byte(again, f"catdoku_save_buffer + {SAVE_RESUME}"), 0xFF, "the game was kept")
+
+    def test_the_song_plays_on_the_menus_and_stops_during_play(self):
+        emu = self.boot()
+        self.assertGreater(self.loudness(emu), 0.05, "the song at the menu")
+        self.open_level(emu)
+        self.assertEqual(self.byte(emu, "music_song"), 0)
+        self.assertLess(self.loudness(emu), 0.01, "silence while playing")
+        self.assertGreater(self.loudness(emu, 10, press="space"), 0.05, "SFX_MARK")
+        emu.run(20)
+        self.assertGreater(self.loudness(emu, 10, press="space"), 0.05, "SFX_ERASE")
+        emu.run(20)
+        self.assertGreater(self.loudness(emu, 60, press="h"), 0.05, "SFX_HINT")
+        self.tap(emu, "up", 60)                                         # ends the hint
+        self.assertLess(self.loudness(emu), 0.01, "silence again")
+        # The life window: the effect first, then the song; back to the game, silence
+        row, mask = KEYS["return"]
+        n = self.byte(emu, "catdoku_n")
+        cats = emu.read("catdoku_cats", 2 * n)
+        wrong = next(c for c in range(n) if all((0, c) != (cats[2 * i], cats[2 * i + 1]) for i in range(n)))
+        emu.write("cursor_row", 0)
+        emu.write("cursor_col", wrong)
+        emu.key(row, mask, True)
+        emu.run(6)
+        emu.key(row, mask, False)
+        self.assertEqual(self.byte(emu, "game_state"), common_constant("STATE_LIFE_LOST"))
+        self.assertEqual(self.byte(emu, "music_song"), 0, "SFX_ERROR is not cut")
+        emu.run(60)
+        self.assertEqual(self.byte(emu, "music_song"), 1)
+        self.assertGreater(self.loudness(emu), 0.05, "the song under the window")
+        self.tap(emu, "space", 60)
+        self.assertLess(self.loudness(emu), 0.01, "back to the game")
+        # ESC: the level select has the song
+        self.tap(emu, "esc", 200)
+        self.assertGreater(self.loudness(emu), 0.05, "the song at the level select")
+
+    def test_the_last_seconds_tick_and_time_up_sounds(self):
+        emu = self.boot()
+        self.open_level(emu)
+        count = lambda: self.byte(emu, "fwk_audio_sfx_count")           # noqa: E731
+        self.write_word(emu, "game_timer_base", 1000 - 14)              # EASY: 1000 s
+        emu.run(100)
+        before = count()
+        emu.run(50)
+        self.assertEqual(count(), before, "more than 10 s left: no tick")
+        emu.run(100)
+        before = count()
+        self.assertGreater(self.loudness(emu, 50), 0.05, "SFX_TICK")
+        emu.run(150)
+        self.assertEqual(count() - before, 4, "one tick a second")
+        self.write_word(emu, "game_timer_base", 999)
+        for _ in range(120):
+            if self.byte(emu, "game_state") == common_constant("STATE_TIMEUP"):
+                break
+            emu.run(1)
+        self.assertGreater(self.byte(emu, "music_hold"), 40, "SFX_LOST")
+        self.assertGreater(self.loudness(emu, 20), 0.05, "SFX_LOST sounds")
+        emu.run(100)
+        self.assertEqual(self.byte(emu, "music_song"), 1, "then the song")
+
+    def test_the_victory_tune_ends_before_the_disc_write(self):
+        emu = self.boot()
+        self.open_level(emu)
+        self.solve(emu)
+        for _ in range(100):
+            if self.byte(emu, "game_state") == common_constant("STATE_WAVE"):
+                break
+            emu.run(1)
+        self.assertGreater(self.loudness(emu, 20), 0.05, "SFX_VICTORY")
+        while self.byte(emu, "game_state") == common_constant("STATE_WAVE"):
+            hold = self.byte(emu, "music_hold")
+            emu.run(1)
+        self.assertLessEqual(hold, 1)
+        emu.run(200)
+        self.assertGreater(self.loudness(emu), 0.05, "the song with LEVEL COMPLETE!")
 
     def test_the_menu_has_five_items_and_music_is_kept_on_the_disc(self):
         emu = self.boot()
