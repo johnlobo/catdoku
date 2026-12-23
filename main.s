@@ -103,6 +103,8 @@ main_loop:
     jp z, main_life_lost
     cp #STATE_WAVE
     jp z, main_wave
+    cp #STATE_TUTORIAL
+    jp z, main_tutorial
     jr main_loop
 
 main_menu:
@@ -115,6 +117,10 @@ main_level_select:
 
 main_rules:
     call rules_update
+    jp main_loop
+
+main_tutorial:
+    call tutorial_update
     jp main_loop
 
 main_confirm_new:

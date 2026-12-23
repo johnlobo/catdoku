@@ -115,6 +115,8 @@ _music_wanted:
     ld a, (game_state)
     cp #STATE_GAME
     jr z, _mw_silence
+    cp #STATE_TUTORIAL
+    jr z, _mw_silence
     cp #STATE_WAVE
     jp nz, save_get_music
 _mw_silence:

@@ -24,12 +24,13 @@ fc_right: .db 0                   ; 1: right neighbour in the same region
 fc_down: .db 0                    ; 1: cell below in the same region
 fc_corner: .db 0                  ; 1: right, below and diagonal all the same
 fc_full: .db 0                    ; region pen in both pixels
-fc_override: .db 0xFF             ; pen instead of the region one (0xFF: none)
+fc_override:: .db 0xFF            ; pen instead of the region one (0xFF: none)
 hint_active:: .db 0               ; a hint is shown: the next H acts on it
 hint_on:: .db 0                   ; its cells are white now
-hint_timer: .db 0
-hint_pos: .db 0xFF                ; next cell of a phase being drawn (0xFF: none)
-hint_toggles: .db 0
+hint_timer:: .db 0
+hint_pen:: .db PEN_WHITE         ; pen of the blinking cells
+hint_pos:: .db 0xFF                ; next cell of a phase being drawn (0xFF: none)
+hint_toggles:: .db 0
 hint_text: .ds 40
 fc_e7: .db 0                      ; last byte of the lines above the gap: region + right gap
 fc_e7t: .db 0                     ; the same on the two middle lines: region + gap tick
@@ -205,67 +206,7 @@ _gu_no_tick:
     and #INPUT_CAT | INPUT_MARK | INPUT_BACK
     or b
     call nz, _game_hint_end
-    ld a, (move_keys)
-    ;; UP
-    bit 0, a
-    jr z, _gu_down
-    ld a, (cursor_row)
-    or a
-    jr z, _gu_down
-    call _game_erase_cursor
-    ld a, (cursor_row)
-    dec a
-    ld (cursor_row), a
-    call _game_clamp_cursor
-    call _game_render_cursor
-
-_gu_down:
-    ld a, (move_keys)
-    bit 1, a
-    jr z, _gu_left
-    ld a, (cursor_row)
-    ld b, a
-    ld a, (catdoku_n)
-    dec a
-    cp b
-    jr z, _gu_left
-    call _game_erase_cursor
-    ld a, (cursor_row)
-    inc a
-    ld (cursor_row), a
-    call _game_clamp_cursor
-    call _game_render_cursor
-
-_gu_left:
-    ld a, (move_keys)
-    bit 2, a
-    jr z, _gu_right
-    ld a, (cursor_col)
-    or a
-    jr z, _gu_right
-    call _game_erase_cursor
-    ld a, (cursor_col)
-    dec a
-    ld (cursor_col), a
-    call _game_clamp_cursor
-    call _game_render_cursor
-
-_gu_right:
-    ld a, (move_keys)
-    bit 3, a
-    jr z, _gu_cat
-    ld a, (cursor_col)
-    ld b, a
-    ld a, (catdoku_n)
-    dec a
-    cp b
-    jr z, _gu_cat
-    call _game_erase_cursor
-    ld a, (cursor_col)
-    inc a
-    ld (cursor_col), a
-    call _game_clamp_cursor
-    call _game_render_cursor
+    call game_move_cursor
 
 _gu_cat:
     ld a, (fwk_input_pressed)
@@ -438,7 +379,7 @@ _gu_back:
 _gu_check_win:
     call board_check_win
     or a
-    jr z, _gu_render
+    jp z, _gu_render
     ;; Victory: first the cats hop in a wave (STATE_WAVE, game_wave_update),
     ;; then game_finish_win saves and shows LEVEL COMPLETE!. The clock is
     ;; stopped: game_update no longer runs.
@@ -453,6 +394,74 @@ _gu_check_win:
     ld a, #STATE_WAVE
     ld (game_state), a
     ret
+
+;; ----------------------------------------------------------------------------
+;; game_move_cursor
+;;   Moves the cursor as move_keys says (game_move_keys) and redraws the cells
+;;   it leaves and enters. Modifies: AF, BC, DE, HL, IX, IY.
+;; ----------------------------------------------------------------------------
+game_move_cursor::
+    ld a, (move_keys)
+    ;; UP
+    bit 0, a
+    jr z, _gu_down
+    ld a, (cursor_row)
+    or a
+    jr z, _gu_down
+    call _game_erase_cursor
+    ld a, (cursor_row)
+    dec a
+    ld (cursor_row), a
+    call _game_clamp_cursor
+    call _game_render_cursor
+
+_gu_down:
+    ld a, (move_keys)
+    bit 1, a
+    jr z, _gu_left
+    ld a, (cursor_row)
+    ld b, a
+    ld a, (catdoku_n)
+    dec a
+    cp b
+    jr z, _gu_left
+    call _game_erase_cursor
+    ld a, (cursor_row)
+    inc a
+    ld (cursor_row), a
+    call _game_clamp_cursor
+    call _game_render_cursor
+
+_gu_left:
+    ld a, (move_keys)
+    bit 2, a
+    jr z, _gu_right
+    ld a, (cursor_col)
+    or a
+    jr z, _gu_right
+    call _game_erase_cursor
+    ld a, (cursor_col)
+    dec a
+    ld (cursor_col), a
+    call _game_clamp_cursor
+    call _game_render_cursor
+
+_gu_right:
+    ld a, (move_keys)
+    bit 3, a
+    ret z
+    ld a, (cursor_col)
+    ld b, a
+    ld a, (catdoku_n)
+    dec a
+    cp b
+    ret z
+    call _game_erase_cursor
+    ld a, (cursor_col)
+    inc a
+    ld (cursor_col), a
+    call _game_clamp_cursor
+    jp _game_render_cursor
 
 ;; ----------------------------------------------------------------------------
 ;; game_finish_win
@@ -517,6 +526,7 @@ _gu_render:
 
 ;; Orange 1-pixel frame two pixels around the board (16n + 4 pixels a side).
 ;; Modifies: AF, BC, DE, HL.
+game_draw_frame::
 _game_draw_frame:
     call _game_board_size
     ld a, (gbs_w)
@@ -949,6 +959,7 @@ _game_redraw_cursor_cell:
     call _game_redraw_cell
     jp _game_render_cursor
 
+game_render_board::
 _game_render_board:
     ;; Draw each cell as sprite, then overlay cat/mark if present
     call _game_sprite_setup
@@ -1187,6 +1198,7 @@ _gam_next_row:
 ;;   after 15 frames and every 4 after that (framework defaults).
 ;;   Modifies: AF.
 ;; ----------------------------------------------------------------------------
+game_move_keys::
 _game_move_keys:
     ld a, (fwk_input_repeat)
     and #INPUT_UP | INPUT_DOWN | INPUT_LEFT | INPUT_RIGHT
@@ -1540,6 +1552,7 @@ _gds_skip_tens:
 ;;   _game_hint_text: the hint in words on the help bar.
 ;;   _game_cell_rc: A = cell -> B = row, C = column.
 ;; ----------------------------------------------------------------------------
+game_hint_blink::
 _game_hint_blink:
     ld a, (hint_active)
     or a
@@ -1596,7 +1609,7 @@ _game_hint_cells:
     or a
     ld a, #0xFF
     jr z, _ghc_pen
-    ld a, #PEN_WHITE
+    ld a, (hint_pen)
 _ghc_pen:
     ld (fc_override), a
     ld a, (catdoku_n)
@@ -1658,6 +1671,7 @@ _gcr_done:
     ld c, a
     ret
 
+game_help_clear::
 _game_help_clear:
     ld b, #HELP_X
     ld c, #HELP_Y - 3

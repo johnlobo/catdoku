@@ -43,6 +43,9 @@ CATDOKU_NO_DISK = 0
 .globl save_get_resume, save_store_resume, save_forget_resume, save_drop_resume, menu_start_level, game_timer_base
 .globl hint_find, hint_kind, hint_target, hint_blink, hint_k, hint_fam_a, hint_fam_b
 .globl catdoku_game_palette
+.globl tutorial_open, tutorial_update, tutorial_hold, tut_step, tut_phase, tut_steps, save_get_tutorial, save_set_tutorial, str_rules_key
+.globl board_layout, game_move_cursor, game_move_keys, game_hint_blink, game_help_clear, game_render_board, game_draw_frame
+.globl hint_active, hint_on, hint_timer, hint_toggles, hint_pos, hint_pen, fc_override
 .globl catdoku_save_buffer, catdoku_save_count
 .globl catdoku_cat_blink_pixels, catdoku_cat_hop_pixels, catdoku_cat_small_blink_pixels, catdoku_cat_small_hop_pixels
 .globl catdoku_anim_hold, game_rand, game_anim_reset, game_wave_update, game_finish_win
@@ -62,6 +65,7 @@ STATE_RULES = 7                   ; rules screen, from the main menu
 STATE_CONFIRM_NEW = 8             ; NEW GAME with progress: confirm erasing it
 STATE_LIFE_LOST = 9               ; a wrong cat with a life left: the window
 STATE_WAVE = 10                   ; the level is solved: the cats hop in a wave
+STATE_TUTORIAL = 11               ; the three rules, one lesson each (tutorial.s)
 ;; ---- Animations (game.s, menu.s) ----
 ANIM_BLINK_FRAMES = 8             ; eyes closed
 ANIM_BLINK_GAP = 100              ; frames between blinks: GAP + random 0..GAP_RANDOM

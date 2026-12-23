@@ -26,6 +26,7 @@
     "ui.s",
     "hint.s",
     "music.s",
+    "tutorial.s",
     "common.inc",
     "generated/project.inc",
     "generated/catdoku_levels.s",

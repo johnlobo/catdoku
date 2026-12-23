@@ -17,7 +17,8 @@
 ;; used), then one 5-byte
 ;; entry per completed level: level id, time low, time high, 0, 0. 0xFF ends
 ;; the list. Bit 7 of the version byte (offset 7) is the AUTO MARK option, bit 6
-;; is MUSIC OFF (0: music on, so older files keep the music).
+;; is MUSIC OFF (0: music on, so older files keep the music), bit 5 is the
+;; tutorial seen or skipped.
 SAVE_HEADER_SIZE = 8
 SAVE_RESUME_SIZE = 126           ; 3 + CATDOKU_MAX_CELLS + 2
 SAVE_ENTRIES_OFFSET = 134         ; SAVE_RESUME_OFFSET (common.inc) + SAVE_RESUME_SIZE
@@ -28,7 +29,8 @@ SAVE_ENTRIES_V3 = 92              ; where version 3 kept its entries
 SAVE_FLAGS_OFFSET = 7
 SAVE_FLAG_AUTO_MARK = 0x80
 SAVE_FLAG_MUSIC_OFF = 0x40
-SAVE_VERSION_MASK = 0x3F
+SAVE_FLAG_TUTORIAL = 0x20         ; the tutorial has been seen or skipped
+SAVE_VERSION_MASK = 0x1F
 ;; Version 3 added the unfinished game, version 4 its lives and hints used,
 ;; version 5 the 160-level numbering (EASY = the old BEGINNER and EASY, one
 ;; level of two; see _sl_map) and the MUSIC option. Versions 2 to 4 have the
@@ -459,6 +461,20 @@ save_toggle_music::
     ld a, (catdoku_save_buffer + SAVE_FLAGS_OFFSET)
     xor #SAVE_FLAG_MUSIC_OFF
     ld (catdoku_save_buffer + SAVE_FLAGS_OFFSET), a
+    ret
+
+;; save_get_tutorial: Out: NZ if the tutorial was seen or skipped. Modifies: AF.
+;; save_set_tutorial: marks it as seen in the buffer (not written). Out: NZ if
+;; it already was. Modifies: AF, HL.
+save_get_tutorial::
+    ld a, (catdoku_save_buffer + SAVE_FLAGS_OFFSET)
+    and #SAVE_FLAG_TUTORIAL
+    ret
+
+save_set_tutorial::
+    ld hl, #catdoku_save_buffer + SAVE_FLAGS_OFFSET
+    bit 5, (hl)
+    set 5, (hl)                   ; SAVE_FLAG_TUTORIAL; the flags stay
     ret
 
 ;; ----------------------------------------------------------------------------

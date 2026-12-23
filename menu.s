@@ -172,6 +172,13 @@ _mu_new_start:
     xor a
     ld (level_select_diff), a
     ld (level_select_item), a
+    ;; The first time, the tutorial goes before the level select
+    ld a, (tutorial_hold)
+    or a
+    jr nz, _mu_to_level_select
+    call save_get_tutorial
+    ld a, #STATE_LEVEL_SELECT
+    jp z, tutorial_open
 _mu_to_level_select:
     ld a, #STATE_LEVEL_SELECT
     ld (game_state), a
@@ -677,6 +684,7 @@ _cn_input:
 _cn_yes:
     bit 4, a                      ; RETURN: erase and start
     ret z
+    call save_set_tutorial        ; whoever has progress knows the rules
     call save_reset_progress
     xor a
     ld (level_select_diff), a
@@ -690,8 +698,8 @@ _cn_yes:
 
 ;; ----------------------------------------------------------------------------
 ;; rules_update
-;;   STATE_RULES: the rules screen, drawn once (menu_dirty), any key goes
-;;   back to the main menu. The big font has no "," or ".": one idea per line.
+;;   STATE_RULES: the rules screen, drawn once (menu_dirty). RETURN opens the
+;;   tutorial, any other key goes back to the main menu. The big font has no "," or ".": one idea per line.
 ;; ----------------------------------------------------------------------------
 rules_update::
     ld a, (menu_dirty)
@@ -704,7 +712,7 @@ rules_update::
     ld iy, #str_rules_title
     ld c, #16
     call menu_title_box
-    ld iy, #str_rules_key
+    ld iy, #str_rules_help
     call ui_help_centred
     ld hl, #rules_lines
 _ru_line:
@@ -728,7 +736,9 @@ _ru_wait:
     ld a, (fwk_input_pressed)
     or a
     ret z
+    and #INPUT_CAT
     ld a, #STATE_MENU
+    jp nz, tutorial_open          ; and back to the menu after it
     ld (game_state), a
     ld a, #1
     ld (menu_dirty), a
@@ -765,7 +775,8 @@ str_rules_6: .asciz "NO GUESSING NEEDED: MARK WITH X"
 str_rules_7: .asciz "A WRONG CAT COSTS YOUR ONLY LIFE"
 str_rules_8: .asciz "THE SECOND ONE ENDS THE GAME"
 str_rules_9: .asciz "HINTS ADD TIME: 15 S THEN 30 THEN 45"
-str_rules_key: .asciz "PRESS ANY KEY"
+str_rules_key:: .asciz "PRESS ANY KEY"
+str_rules_help: .asciz "RETURN:TUTORIAL  ESC:BACK"
 
 ;; ----------------------------------------------------------------------------
 ;; _menu_redraw_moved
