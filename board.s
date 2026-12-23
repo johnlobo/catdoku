@@ -327,6 +327,15 @@ _bl_clear_marks:
     inc hl
     djnz _bl_clear_marks
 
+    call board_layout
+    pop af
+    ret
+
+;; ----------------------------------------------------------------------------
+;; board_layout
+;;   Cell size and position of the board for catdoku_n. Modifies: AF, BC.
+;; ----------------------------------------------------------------------------
+board_layout::
     ;; Cell size: 16x16 pixels (8 bytes x 16 lines) up to 9x9, 10x12 (5 bytes x
     ;; 12 lines) from CELL_SMALL_N on, so 11x11 fits and the cells look
     ;; squarer (Mode 0 pixels are wider than tall).
@@ -361,8 +370,6 @@ _bl_cell:
     ld a, #102
     sub b
     ld (board_y), a
-
-    pop af
     ret
 
 ;; ----------------------------------------------------------------------------

@@ -40,7 +40,7 @@ NOI = PROJECT / "build" / "obj" / "catdoku.noi"
 KEYS = {"up": (0, 0xFE), "right": (0, 0xFD), "down": (0, 0xFB), "left": (1, 0xFE),
         "return": (2, 0xFB), "space": (5, 0x7F), "esc": (8, 0xFB), "h": (5, 0xEF), "m": (4, 0xBF)}
 
-STATE_MENU, STATE_LEVEL_SELECT, STATE_RULES, STATE_CONFIRM_NEW = 0, 1, 7, 8
+STATE_MENU, STATE_LEVEL_SELECT, STATE_RULES, STATE_CONFIRM_NEW, STATE_TUTORIAL = 0, 1, 7, 8, 11
 # Pens of assets/palette.json (PEN_* in common.inc)
 PEN_BLACK, PEN_YELLOW, PEN_DARK_RED, PEN_ORANGE, PEN_SEA_GREEN, PEN_WHITE = 0, 4, 6, 7, 9, 12
 MENU_CONTINUE, MENU_RULES, MENU_AUTO_MARK = 1, 2, 3
@@ -59,7 +59,8 @@ def common_constant(name: str) -> int:
 class HostChecks(unittest.TestCase):
     def test_states_and_save_layout_match_common_inc(self):
         for name, value in (("STATE_MENU", STATE_MENU), ("STATE_LEVEL_SELECT", STATE_LEVEL_SELECT),
-                            ("STATE_RULES", STATE_RULES), ("STATE_CONFIRM_NEW", STATE_CONFIRM_NEW)):
+                            ("STATE_RULES", STATE_RULES), ("STATE_CONFIRM_NEW", STATE_CONFIRM_NEW),
+                            ("STATE_TUTORIAL", STATE_TUTORIAL)):
             self.assertEqual(common_constant(name), value, name)
         save = (PROJECT / "save.s").read_text()
         self.assertRegex(save, r"SAVE_FLAG_AUTO_MARK = 0x80")
@@ -168,6 +169,7 @@ class Emulator(unittest.TestCase):
         self.addCleanup(emu.close)
         emu.load(disk, NOI)
         emu.boot('run"catdoku', "catdoku_save_loaded", 1)
+        emu.write("tutorial_hold", 1)      # NEW GAME goes straight to the levels (tutorial tests undo it)
         emu.write("catdoku_anim_hold", 1)  # still pictures: no blink starts (animation tests undo it)
         emu.run(300)                       # menu drawn
         return emu
@@ -289,7 +291,7 @@ class Emulator(unittest.TestCase):
         self.assertEqual(self.byte(emu, "menu_selection"), MENU_RULES)
         self.tap(emu, "return", 30)
         self.assertEqual(self.byte(emu, "game_state"), STATE_RULES)
-        self.tap(emu, "return", 30)
+        self.tap(emu, "esc", 30)           # RETURN would open the tutorial
         self.assertEqual(self.byte(emu, "game_state"), STATE_MENU)
         self.tap(emu, "up")
         self.open_level(emu)
@@ -973,6 +975,92 @@ class Emulator(unittest.TestCase):
         self.assertEqual(self.byte(again, "catdoku_save_buffer + 7") & 0x40, 0x40, "MUSIC OFF kept")
         self.assertLess(self.loudness(again), 0.01, "boots without music")
 
+    def tutorial_cells(self, emu):
+        """The cells that blink, as (row, column)."""
+        return [divmod(i, 5) for i, v in enumerate(emu.read("hint_blink", 25)) if v]
+
+    def tutorial_cat(self, emu, cell):
+        for symbol, target, back, forward in (("cursor_row", cell[0], "up", "down"),
+                                              ("cursor_col", cell[1], "left", "right")):
+            while (now := self.byte(emu, symbol)) != target:
+                self.tap(emu, back if now > target else forward)
+        self.tap(emu, "return", 30)
+
+    def test_the_tutorial_teaches_the_three_rules_the_first_time(self):
+        emu = self.boot()
+        emu.write("tutorial_hold", 0)
+        self.tap(emu, "return", 40)                                     # NEW GAME
+        self.assertEqual(self.byte(emu, "game_state"), STATE_TUTORIAL)
+        grid = list(emu.read("catdoku_grid", 25))
+        region = lambda a, b: grid[5 * a[0] + a[1]] == grid[5 * b[0] + b[1]]
+        row, column = (lambda a, b: a[0] == b[0]), (lambda a, b: a[1] == b[1])
+        touch = lambda a, b: abs(a[0] - b[0]) <= 1 and abs(a[1] - b[1]) <= 1
+        # cat, rule to break (None: place a right cat), rules whose cells have an X
+        steps = [((2, 3), region, []), ((2, 3), None, [region]),
+                 ((1, 3), row, []), ((1, 3), column, [row]), ((1, 3), None, [row, column]),
+                 ((2, 2), touch, []), ((2, 2), None, [touch])]
+        cells = [(r, c) for r in range(5) for c in range(5)]
+        for step, (cat, rule, done) in enumerate(steps):
+            with self.subTest(step=step):
+                self.assertEqual((self.byte(emu, "tut_step"), self.byte(emu, "tut_phase")), (step, 0))
+                crossed = [c for c in cells if c != cat and any(f(cat, c) for f in done)]
+                tries = [c for c in cells if c != cat and c not in crossed and
+                         (rule(cat, c) if rule else not any(f(cat, c) for f in (region, row, column, touch)))]
+                marks = list(emu.read("catdoku_marks", 25))
+                self.assertEqual(marks, [1 if c == cat else 2 if c in crossed else 0 for c in cells])
+                self.assertEqual(self.tutorial_cells(emu), tries)
+                self.tutorial_cat(emu, cat)                             # not a blinking cell: refused
+                self.assertEqual(self.byte(emu, "tut_phase"), 0)
+                self.tutorial_cat(emu, tries[-1])
+                self.assertEqual(self.byte(emu, "tut_phase"), 1)
+                emu.run(160)                                            # the blink is over
+                bx, by, screen = self.byte(emu, "board_x"), self.byte(emu, "board_y"), self.pens(emu)
+                for r, c in (cat, tries[-1]):
+                    red = sum(row.count(common_constant("PEN_RED")) for row in
+                              (line[2 * bx + 16 * c:][:16] for line in screen[by + 16 * r:][:16]))
+                    self.assertEqual(red > 40, rule is not None, (r, c, red))
+                self.tap(emu, "return", 40)
+        self.assertEqual(self.byte(emu, "tut_step"), len(steps))        # the last screen
+        self.tap(emu, "return", 300)
+        self.assertEqual(self.byte(emu, "game_state"), STATE_LEVEL_SELECT)
+        # Once is enough, also after a reboot; the blink state is back to rest
+        self.assertEqual([self.byte(emu, s) for s in ("hint_active", "hint_on", "hint_pos", "fc_override")],
+                         [0, 0, 0xFF, 0xFF])
+        again = self.boot(self.export(emu))
+        again.write("tutorial_hold", 0)
+        self.tap(again, "return", 40)
+        self.assertEqual(self.byte(again, "game_state"), STATE_LEVEL_SELECT)
+
+    def test_the_tutorial_blinks_can_be_skipped_and_opens_from_the_rules(self):
+        emu = self.boot()
+        emu.write("tutorial_hold", 0)
+        self.tap(emu, "return", 40)
+        r, c = next(cell for cell in self.tutorial_cells(emu))
+        x, y = 2 * self.byte(emu, "board_x") + 16 * c + 5, self.byte(emu, "board_y") + 16 * r + 4
+        seen = []
+        for _ in range(40):                                             # longer than a hint blinks
+            emu.run(9)
+            seen.append(self.pens(emu)[y][x] == PEN_WHITE)
+        self.assertEqual((set(seen[:20]), set(seen[20:])), ({False, True}, {False, True}))
+        self.tap(emu, "esc", 300)
+        self.assertEqual(self.byte(emu, "game_state"), STATE_LEVEL_SELECT)
+        self.tap(emu, "esc", 40)
+        self.tap(emu, "return", 40)                                     # NEW GAME: not again
+        self.assertEqual(self.byte(emu, "game_state"), STATE_LEVEL_SELECT)
+        self.tap(emu, "esc", 40)
+        self.tap(emu, "down")
+        self.tap(emu, "return", 40)
+        self.assertEqual(self.byte(emu, "game_state"), STATE_RULES)
+        self.tap(emu, "return", 40)
+        self.assertEqual(self.byte(emu, "game_state"), STATE_TUTORIAL)
+        self.tap(emu, "esc", 40)
+        self.assertEqual(self.byte(emu, "game_state"), STATE_MENU)
+        # A level played after it is as clean as ever: its cells are not red nor white
+        self.tap(emu, "up")
+        self.open_level(emu)
+        self.assertEqual(set(emu.read("catdoku_marks", 25)), {0})
+        self.assertEqual(self.byte(emu, "fc_override"), 0xFF)
+
     def test_space_on_a_cat_does_nothing(self):
         # A cat cannot be taken away: SPACE on it neither turns it into an X nor
         # empties the cell (it used to, while still counting the cat as found).
@@ -1010,6 +1098,8 @@ class Emulator(unittest.TestCase):
         self.assertEqual((byte("game_status"), byte("game_state")), (0x5A, STATE_MENU), "menu, no disc")
         self.assertEqual(self.border(emu), (0, 0, 0))
         self.tap(emu, "return", 30)                                     # NEW GAME
+        self.assertEqual(byte("game_state"), STATE_TUTORIAL, "the first time")
+        self.tap(emu, "esc", 60)                                        # skipped, nothing to write
         self.tap(emu, "return", 150)                                    # EASY 01
         self.assertEqual(byte("game_state"), 2)
         self.tap(emu, "esc", 100)                                       # would write CATDOKU.SAV
