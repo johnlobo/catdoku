@@ -28,7 +28,7 @@ fc_override:: .db 0xFF            ; pen instead of the region one (0xFF: none)
 hint_active:: .db 0               ; a hint is shown: the next H acts on it
 hint_on:: .db 0                   ; its cells are white now
 hint_timer:: .db 0
-hint_pen:: .db PEN_WHITE         ; pen of the blinking cells
+hint_pen:: .db PEN_BLACK         ; pen of the blinking cells
 hint_pos:: .db 0xFF                ; next cell of a phase being drawn (0xFF: none)
 hint_toggles:: .db 0
 hint_text: .ds 40
@@ -73,8 +73,6 @@ current_level_id:: .db 0
 game_dirty:: .db 1
 seconds_dirty:: .db 0
 game_seconds_buf:: .ds 6
-game_time_str: .ascii "TIME:"     ; "TIME:" + up to 4 digits + NUL, drawn centred
-game_time_digits:: .ds 5
 gds_thousand: .db 0               ; _game_format_number: a leading digit is out
 game_lives:: .db 1                 ; lives left: a wrong cat with 0 ends the game
 game_hints_used:: .db 0            ; hints asked in this game (hint k costs 15*k s)
@@ -86,12 +84,9 @@ game_new_best:: .db 0              ; 1 if this win beat it (or there was none)
 game_time_limits:
     .dw 1000, 1500, 2000, 3000, 4000
 
-str_game_title:: .asciz "CATDOKU"
-str_game_time:: .asciz "TIME:"
-str_game_hint:: .asciz "RETURN:CAT SPACE:MARK H:HINT ESC:BACK"
-str_game_victory:: .asciz "LEVEL COMPLETE!"
-str_timeup:: .asciz "TIME UP"
-str_game_lives:: .asciz "LIVES:"
+str_game_time:: .asciz "TIEMPO:"
+str_game_victory:: .asciz "NIVEL COMPLETADO!"
+str_timeup:: .asciz "SE ACABO EL TIEMPO"
 
 ;; ---- Code area ----
 .area _CODE
@@ -297,7 +292,7 @@ _gu_mark_sound:
 _gu_hint:
     ld a, (fwk_input_pressed)
     bit 6, a            ; HINT pressed
-    jr z, _gu_back
+    jp z, _gu_back
     ld a, (hint_active)
     or a
     jr z, _gu_hint_new
@@ -356,6 +351,7 @@ _gu_hint_cost:
     ld (hint_pos), a
     ld a, #SFX_HINT
     call music_sfx
+    call _game_draw_hint_cost
     call _game_hint_text
 
 _gu_back:
@@ -507,28 +503,33 @@ _gu_render:
     ld (game_dirty), a
     xor a
     ld (seconds_dirty), a
-    ;; Background (frame, TIME box, help bar), then the dynamic parts
+    ;; Background (panel cards, keys, help bar), then the dynamic parts
     ld a, #UI_BG_GAME
     call ui_show_background
-    ld b, #TIME_FRAME_X           ; the TIME box (not in the background)
-    ld c, #TIME_FRAME_Y
-    ld d, #TIME_FRAME_W
-    ld e, #TIME_FRAME_H
-    ld h, #PEN_ORANGE
-    ld l, #PEN_DARK_RED
-    call ui_box
-    call _game_draw_time
-    call _game_draw_lives
-    ld iy, #str_game_hint
-    call ui_help
+    call _game_draw_hud
     call _game_draw_frame
     jp _game_render_board
 
-;; Orange 1-pixel frame two pixels around the board (16n + 4 pixels a side).
+;; 1-pixel frame two pixels around the board, black in between.
 ;; Modifies: AF, BC, DE, HL.
 game_draw_frame::
 _game_draw_frame:
     call _game_board_size
+    ld a, (board_x)
+    add a, a
+    dec a
+    ld b, a
+    ld a, (board_y)
+    dec a
+    ld c, a
+    ld a, (gbs_w)
+    add a, #2
+    ld d, a
+    ld a, (gbs_h)
+    add a, #2
+    ld e, a
+    xor a                         ; PEN_BLACK
+    call ui_rect
     ld a, (gbs_w)
     add a, #4
     ld (gdf_size), a              ; frame width
@@ -555,7 +556,7 @@ _game_draw_frame:
     ld a, (gdf_size)
     ld d, a
     ld e, #1
-    ld a, #PEN_ORANGE
+    ld a, #PEN_TEXT2
     call ui_rect
     ld a, (gdf_x)                 ; left
     ld b, a
@@ -564,7 +565,7 @@ _game_draw_frame:
     ld d, #1
     ld a, (gdf_h)
     ld e, a
-    ld a, #PEN_ORANGE
+    ld a, #PEN_TEXT2
     call ui_rect
     ld a, (gdf_size)              ; right
     dec a
@@ -577,7 +578,7 @@ _game_draw_frame:
     ld d, #1
     ld a, (gdf_h)
     ld e, a
-    ld a, #PEN_ORANGE
+    ld a, #PEN_TEXT2
     jp ui_rect
 
 ;; ----------------------------------------------------------------------------
@@ -611,7 +612,7 @@ _gdf_rect_h:
     ld a, (gdf_size)
     ld d, a
     ld e, #1
-    ld a, #PEN_ORANGE
+    ld a, #PEN_TEXT2
     jp ui_rect
 
 _gu_seconds_update:
@@ -769,12 +770,21 @@ _gfc_fill_last:
     inc hl
     djnz _gfc_fill_last
     ld a, (fc_w)
-    cp #8
-    jr nz, _gfc_last_small
-    ld a, (fc_b3)                 ; 16 pixels: ticks on pixels 7 and 8
-    ld (fc_last + 3), a
+    rra
+    jr c, _gfc_last_small
+    ;; even width (16 or 12 pixels): ticks on the two middle pixels, the right
+    ;; one of byte w/2 - 1 and the left one of byte w/2
+    ld hl, #fc_last - 1
+    add a, l
+    ld l, a
+    adc a, h
+    sub l
+    ld h, a
+    ld a, (fc_b3)
+    ld (hl), a
+    inc hl
     ld a, (fc_b4)
-    ld (fc_last + 4), a
+    ld (hl), a
     jr _gfc_last_corner
 _gfc_last_small:
     ld a, (fc_tk)                 ; 10 pixels: ticks on pixels 4 and 5 (byte 2)
@@ -856,16 +866,14 @@ _gfc_last_joined:
     pop bc
     ret
 
-;; Tick colour of each region: grey on all of them.
-;; Pen of each region: the design's colours, except region 1, violet instead
-;; of yellow (pen 4 stays yellow for the text and the selected boxes): white
-;; X, cursor and hint blink did not show on yellow.
+;; Pen of each region (the pastel set of the phone app) and of its ticks:
+;; grey, white on the grey region.
 fc_region_pens:
-    .db PEN_TEAL, PEN_VIOLET, PEN_PINK, PEN_DARK_RED, PEN_ORANGE
-    .db PEN_OLIVE, PEN_SEA_GREEN, PEN_CYAN, PEN_RED, PEN_LIME, PEN_PASTEL_BLUE
+    .db PEN_PYELLOW, PEN_PCYAN, PEN_PGREEN, PEN_PMAGENTA, PEN_PINK
+    .db PEN_PBLUE, PEN_ORANGE, PEN_LIME, PEN_WHITE, PEN_YELLOW, PEN_GREY
 fc_tick_pens:
     .db PEN_GREY, PEN_GREY, PEN_GREY, PEN_GREY, PEN_GREY
-    .db PEN_GREY, PEN_GREY, PEN_GREY, PEN_GREY, PEN_GREY, PEN_GREY
+    .db PEN_GREY, PEN_GREY, PEN_GREY, PEN_GREY, PEN_GREY, PEN_WHITE
 
 _game_redraw_cell:
     ;; In: B=row, C=col. Redraws cell background + overlay
@@ -927,22 +935,56 @@ _grc_done:
 ;; ----------------------------------------------------------------------------
 ;; _game_sprite_setup
 ;;   The cat and X descriptors take the pixels and size of the board's cells:
-;;   16x16 (8 bytes x 16 lines) or 10x12 (5 bytes x 12 lines).
+;;   16x16 (8 bytes x 16 lines), 12x16 (6 x 16) or 10x12 (5 x 12).
 ;;   Modifies: AF, HL.
 ;; ----------------------------------------------------------------------------
+
+;; ----------------------------------------------------------------------------
+;; _game_cell_table
+;;   Out: HL = the cell_sprites entry of the board's cell class.
+;;   Modifies: AF, HL.
+;; ----------------------------------------------------------------------------
+_game_cell_table:
+    push de
+    ld a, (board_cell_class)
+    ld e, a
+    add a, a
+    add a, a
+    add a, e
+    add a, a                      ; class * 10
+    ld e, a
+    ld d, #0
+    ld hl, #cell_sprites
+    add hl, de
+    pop de
+    ret
+
+;; Per cell class: cat, X, blinking cat, hopping cat, cursor arms.
+cell_sprites:
+    .dw catdoku_cat_pixels, catdoku_mark_pixels
+    .dw catdoku_cat_blink_pixels, catdoku_cat_hop_pixels, cursor_arms
+    .dw catdoku_cat_mid_pixels, catdoku_mark_mid_pixels
+    .dw catdoku_cat_mid_blink_pixels, catdoku_cat_mid_hop_pixels, cursor_arms_mid
+    .dw catdoku_cat_small_pixels, catdoku_mark_small_pixels
+    .dw catdoku_cat_small_blink_pixels, catdoku_cat_small_hop_pixels, cursor_arms_small
+CELL_SPRITE_ANIM = 4                ; offset of the two animation frames
+CELL_SPRITE_ARMS = 8                ; offset of the cursor arms
+;; ----------------------------------------------------------------------------
+;; ----------------------------------------------------------------------------
 _game_sprite_setup:
+    push de
+    call _game_cell_table
+    ld e, (hl)
+    inc hl
+    ld d, (hl)
+    inc hl
+    ld (sprite_cat_desc), de
+    ld e, (hl)
+    inc hl
+    ld d, (hl)
+    ld (sprite_mark_desc), de
+    pop de
     ld a, (board_cell_w)
-    cp #8
-    ld hl, #catdoku_cat_pixels
-    jr z, _gss_cat
-    ld hl, #catdoku_cat_small_pixels
-_gss_cat:
-    ld (sprite_cat_desc), hl
-    ld hl, #catdoku_mark_pixels
-    jr z, _gss_mark
-    ld hl, #catdoku_mark_small_pixels
-_gss_mark:
-    ld (sprite_mark_desc), hl
     ld (sprite_cat_desc + FWK_SPRITE_WIDTH), a
     ld (sprite_mark_desc + FWK_SPRITE_WIDTH), a
     ld a, (board_cell_h)
@@ -1221,13 +1263,13 @@ _game_render_cursor:
     ld a, e
     inc a
     ld (cursor_py), a
-    ld hl, #cursor_arms           ; the arms of the cell size
-    ld a, (board_cell_w)
-    cp #8
-    jr z, _grc_arms
-    ld hl, #cursor_arms_small
-_grc_arms:
-    ld (cursor_table), hl
+    call _game_cell_table         ; the arms of the cell size
+    ld de, #CELL_SPRITE_ARMS
+    add hl, de
+    ld e, (hl)
+    inc hl
+    ld d, (hl)
+    ld (cursor_table), de
     ;; shadow one pixel right and down first, then the arms on top
     ld a, #CURSOR_SHADOW_PEN
     ld (cursor_pen), a
@@ -1343,7 +1385,16 @@ cursor_arms:
     .db 9, 0, 4, 1,   12, 0, 1, 4     ; top right
     .db 0, 12, 4, 1,  0, 9, 1, 4      ; bottom left
     .db 9, 12, 4, 1,  12, 9, 1, 4     ; bottom right
-    .db 0xFF;; The same for 10x12 cells (9x11 inside): arms of 3, corners at 0 and 6 / 8,
+    .db 0xFF
+;; The same for 12x16 cells (11x15 inside): arms of 3 and 4, corners at 0 and
+;; 8 / 12.
+cursor_arms_mid:
+    .db 0, 0, 3, 1,   0, 0, 1, 4      ; top left
+    .db 6, 0, 3, 1,   8, 0, 1, 4      ; top right
+    .db 0, 12, 3, 1,  0, 9, 1, 4      ; bottom left
+    .db 6, 12, 3, 1,  8, 9, 1, 4      ; bottom right
+    .db 0xFF
+;; The same for 10x12 cells (9x11 inside): arms of 3, corners at 0 and 6 / 8,
 ;; so the shadow (one pixel right and down) stays inside the cell and never
 ;; covers the gap ticks.
 cursor_arms_small:
@@ -1354,9 +1405,9 @@ cursor_arms_small:
     .db 0xFF
 
 ;; The corners sit inside the cell: redrawing it erases them. The marks
-;; outside the board go back to black.
+;; outside the board go back to the background.
 _game_erase_cursor:
-    ld a, #PEN_BLACK
+    ld a, #PEN_BG
     call _game_cursor_marks
     ld a, (cursor_row)
     ld b, a
@@ -1366,77 +1417,186 @@ _game_erase_cursor:
 
 ;; ----------------------------------------------------------------------------
 ;; _game_draw_time
-;;   "TIME:<seconds>" centred in the TIME box of the background: the label in
-;;   yellow, the seconds in white. The inside of the box is cleared first.
-;;   Modifies: AF, BC, DE, HL, IX, IY.
+;;   The seconds, double height, in the TIEMPO card of the panel (cleared
+;;   first). Modifies: AF, BC, DE, HL, IX, IY.
 ;; ----------------------------------------------------------------------------
 _game_draw_time:
+    ld b, #HUD_VALUE_X
+    ld c, #HUD_TIME_Y
+    ld de, #HUD_TIME_CLEAR
+    ld a, #PEN_CARD
+    call ui_rect
     ld hl, (game_timer_seconds)
     call _game_format_number
-    ld hl, #game_seconds_buf
-    ld de, #game_time_digits
-    ld bc, #5
-    ldir
-    ld b, #TIME_BOX_X
-    ld c, #TIME_BOX_Y
-    ld d, #TIME_BOX_W
-    ld e, #TIME_BOX_H
-    ld a, #PEN_DARK_RED
-    call ui_rect
-    ;; x = box x + (box width - text width) / 2
-    ld hl, #game_time_str
-    ld e, #0
-_gdt_len:
-    ld a, (hl)
-    or a
-    jr z, _gdt_len_done
-    inc hl
-    inc e
-    jr _gdt_len
-_gdt_len_done:
-    ld a, e
-    add a, a
-    add a, a
-    dec a
-    ld e, a
-    ld a, #TIME_BOX_W
-    sub e
-    srl a
-    add a, #TIME_BOX_X
-    ld b, a
-    ld c, #TIME_TEXT_Y
-    ld iy, #str_game_time
-    ld a, #PEN_YELLOW
-    call ui_text                  ; B = x after "TIME:"
-    ld c, #TIME_TEXT_Y
-    ld iy, #game_time_digits
-    ld a, #PEN_WHITE
-    jp ui_text
+    ld iy, #game_seconds_buf
+    ld b, #HUD_VALUE_X
+    ld c, #HUD_TIME_Y
+    ld a, #PEN_ACCENT
+    jp ui_text_big
 
 ;; ----------------------------------------------------------------------------
 ;; _game_draw_lives
-;;   The LIVES box left of the TIME box: "LIVES:" yellow, the lives white.
-;;   Modifies: AF, BC, DE, HL, IX, IY.
+;;   The heart and the lives left in the VIDAS card. Modifies: AF, BC, DE, HL,
+;;   IX, IY.
 ;; ----------------------------------------------------------------------------
 _game_draw_lives:
-    ld b, #LIVES_BOX_X
-    ld c, #LIVES_BOX_Y
-    ld d, #LIVES_BOX_W
-    ld e, #LIVES_BOX_H
-    ld h, #PEN_ORANGE
-    ld l, #PEN_DARK_RED
-    call ui_box
-    ld b, #LIVES_TEXT_X
-    ld c, #TIME_TEXT_Y
-    ld iy, #str_game_lives
-    ld a, #PEN_YELLOW
-    call ui_text                  ; B = x after "LIVES:"
+    ld b, #HUD_VALUE_X
+    ld c, #HUD_LIVES_Y
+    ld de, #HUD_VALUE_CLEAR
+    ld a, #PEN_CARD
+    call ui_rect
+    ld hl, #hud_heart
+    ld b, #HUD_VALUE_X
+    ld c, #HUD_LIVES_Y
+    ld de, #0x0706
+    ld a, #PEN_RED
+    call ui_pattern
     ld a, (game_lives)
     ld l, a
     ld h, #0
-    ld c, #TIME_TEXT_Y
-    ld a, #PEN_WHITE
+    ld b, #HUD_VALUE_X + 10
+    ld c, #HUD_LIVES_Y
+    ld a, #PEN_TEXT
     jp game_draw_number_at
+
+hud_heart: .db 0x6C, 0xFE, 0xFE, 0x7C, 0x38, 0x10
+
+;; ----------------------------------------------------------------------------
+;; _game_draw_hint_cost
+;;   "+n S" in the yellow PISTA card: the seconds the next hint adds.
+;;   Modifies: AF, BC, DE, HL, IX, IY.
+;; ----------------------------------------------------------------------------
+_game_draw_hint_cost:
+    ld b, #HUD_VALUE_X
+    ld c, #HUD_HINT_Y
+    ld de, #HUD_VALUE_CLEAR
+    ld a, #PEN_ACCENT
+    call ui_rect
+    ld a, (game_hints_used)
+    inc a
+    ld b, a
+    ld hl, #0
+    ld de, #HINT_COST_SECONDS
+_gdh_cost:
+    add hl, de
+    djnz _gdh_cost
+    call _game_format_number
+    ld iy, #str_hud_plus
+    ld b, #HUD_VALUE_X
+    ld c, #HUD_HINT_Y
+    ld a, #PEN_BG
+    call ui_text
+    ld iy, #game_seconds_buf
+    ld c, #HUD_HINT_Y
+    ld a, #PEN_BG
+    call ui_text
+    ld iy, #str_hud_s
+    ld c, #HUD_HINT_Y
+    ld a, #PEN_BG
+    jp ui_text
+
+;; ----------------------------------------------------------------------------
+;; _game_draw_hud
+;;   The level name (difficulty and number, double height) and the board size
+;;   above the panel, then every card of the panel. Modifies: everything.
+;; ----------------------------------------------------------------------------
+_game_draw_hud:
+    ld a, (current_level_id)
+    ld e, #0
+_gdhud_diff:
+    sub #CATDOKU_LEVELS_PER_DIFF
+    jr c, _gdhud_diff_done
+    inc e
+    jr _gdhud_diff
+_gdhud_diff_done:
+    add a, #CATDOKU_LEVELS_PER_DIFF + 1
+    push af                       ; level number in its difficulty, 1..40
+    ld d, #0
+    ld hl, #ls_diff_names
+    add hl, de
+    add hl, de
+    ld a, (hl)
+    inc hl
+    ld h, (hl)
+    ld l, a
+    push hl
+    pop iy
+    ld b, #HUD_TITLE_X
+    ld c, #HUD_TITLE_Y
+    ld a, #PEN_ACCENT
+    call ui_text_big              ; B = x after the name
+    pop af
+    ld hl, #hud_str
+    ld (hl), #' '
+    inc hl
+    call _hud_two_digits
+    ld (hl), #0
+    ld iy, #hud_str
+    ld c, #HUD_TITLE_Y
+    ld a, #PEN_TEXT
+    call ui_text_big
+    ;; board size: "NXN"
+    ld hl, #hud_str
+    ld a, (catdoku_n)
+    call _hud_size_digits
+    ld (hl), #'X'
+    inc hl
+    ld a, (catdoku_n)
+    call _hud_size_digits
+    ld (hl), #0
+    ld iy, #hud_str
+    ld b, #HUD_SIZE_X
+    ld c, #HUD_SIZE_Y
+    ld a, #PEN_TEXT2
+    call ui_text
+    ;; best time of the level, or "--"
+    ld a, (current_level_id)
+    call save_get_time
+    ld iy, #str_hud_none
+    ld a, h
+    or l
+    jr z, _gdhud_best
+    call _game_format_number
+    ld iy, #game_seconds_buf
+_gdhud_best:
+    ld b, #HUD_VALUE_X
+    ld c, #HUD_BEST_Y
+    ld a, #PEN_TEXT
+    call ui_text
+    call _game_draw_lives
+    call _game_draw_hint_cost
+    jp _game_draw_time
+
+;; In: A = 0..99, HL = buffer. Two digits at HL (a leading 0); HL after them.
+;; Modifies: AF, HL.
+_hud_two_digits:
+    push bc
+    ld b, #'0' - 1
+_htd_tens:
+    inc b
+    sub #10
+    jr nc, _htd_tens
+    add a, #'0' + 10
+    ld (hl), b
+    inc hl
+    ld (hl), a
+    inc hl
+    pop bc
+    ret
+
+;; In: A = 1..11, HL = buffer. One digit, or two from 10. Modifies: AF, HL.
+_hud_size_digits:
+    cp #10
+    jr nc, _hud_two_digits
+    add a, #'0'
+    ld (hl), a
+    inc hl
+    ret
+
+hud_str: .ds 8
+str_hud_plus: .asciz "+"
+str_hud_s: .asciz " S"
+str_hud_none: .asciz "--"
 
 ;; ----------------------------------------------------------------------------
 ;; game_draw_number_at
@@ -1594,12 +1754,10 @@ _game_hint_end:
     xor a
     ld (hint_on), a
     ld (hint_pos), a
-    ld a, #81                     ; all of them now
+    ld a, #CATDOKU_MAX_CELLS      ; all of them now
     call _game_hint_cells
 _ghe_help:
-    call _game_help_clear
-    ld iy, #str_game_hint
-    jp ui_help
+    jp _game_help_clear
 
 ;; Redraws up to A hint cells from hint_pos (white while hint_on); when the
 ;; last one is drawn, hint_pos = 0xFF and the cursor is drawn again.
@@ -1677,7 +1835,7 @@ _game_help_clear:
     ld c, #HELP_Y - 3
     ld d, #HELP_WIDTH
     ld e, #12
-    ld a, #PEN_DARK_RED
+    ld a, #PEN_CARD
     jp ui_rect
 
 _game_hint_text:
@@ -1700,7 +1858,7 @@ _ght_fit:
     ld a, (hint_k)
     cp #1
     jr nz, _ght_many
-    ld hl, #str_hint_this         ; "THIS <A> FITS IN ONE <B>"
+    ld hl, #str_hint_this         ; "ESTA <A> CABE EN UNA <B>"
     call _ght_append
     ld a, (hint_fam_a)
     call _ght_name
@@ -1710,22 +1868,16 @@ _ght_fit:
     call _ght_name
     jr _ght_show
 _ght_many:
-    ld hl, #str_hint_these        ; "THESE <k> <A>S FIT IN <k> <B>S"
+    ld hl, #str_hint_these        ; "ESTAS <k> <A>S CABEN EN <k> <B>S"
     call _ght_append
     call _ght_digit
     ld a, (hint_fam_a)
-    call _ght_name
-    ld a, #'S'
-    ld (de), a
-    inc de
+    call _ght_plural
     ld hl, #str_hint_fit_in
     call _ght_append
     call _ght_digit
     ld a, (hint_fam_b)
-    call _ght_name
-    ld a, #'S'
-    ld (de), a
-    inc de
+    call _ght_plural
     jr _ght_show
 _ght_copy:
     call _ght_append
@@ -1746,7 +1898,7 @@ _ght_append:
     inc de
     jr _ght_append
 
-;; Appends "ROW", "COLUMN" or "REGION" (A = family). Modifies: AF, DE, HL.
+;; Appends "FILA", "COLUMNA" or "REGION" (A = family). Modifies: AF, DE, HL.
 _ght_name:
     ld hl, #str_hint_row
     or a
@@ -1756,6 +1908,23 @@ _ght_name:
     jr z, _ght_append
     ld hl, #str_hint_region
     jr _ght_append
+
+;; Appends the plural: "FILAS", "COLUMNAS" or "REGIONES" (A = family).
+;; Modifies: AF, DE, HL.
+_ght_plural:
+    push af
+    call _ght_name
+    pop af
+    cp #2
+    ld a, #'E'
+    jr nz, _ghp_s
+    ld (de), a
+    inc de
+_ghp_s:
+    ld a, #'S'
+    ld (de), a
+    inc de
+    ret
 
 ;; Appends hint_k and a space. Modifies: AF, DE.
 _ght_digit:
@@ -1771,15 +1940,15 @@ _ght_digit:
 ghc_i: .db 0
 ghc_left: .db 0
 ghc_nn: .db 0
-str_hint_ruled: .asciz "A CAT RULES OUT THESE CELLS"
-str_hint_trial: .asciz "A CAT HERE LEADS TO A CONTRADICTION"
-str_hint_one: .asciz "ONLY ONE PLACE LEFT IN THIS "
-str_hint_this: .asciz "THIS "
-str_hint_fits_one: .asciz " FITS IN ONE "
-str_hint_these: .asciz "THESE "
-str_hint_fit_in: .asciz " FIT IN "
-str_hint_row: .asciz "ROW"
-str_hint_column: .asciz "COLUMN"
+str_hint_ruled: .asciz "UN GATO DESCARTA ESTAS CASILLAS"
+str_hint_trial: .asciz "UN GATO AQUI LLEVA A CONTRADICCION"
+str_hint_one: .asciz "SOLO QUEDA UN SITIO EN ESTA "
+str_hint_this: .asciz "ESTA "
+str_hint_fits_one: .asciz " CABE EN UNA "
+str_hint_these: .asciz "ESTAS "
+str_hint_fit_in: .asciz " CABEN EN "
+str_hint_row: .asciz "FILA"
+str_hint_column: .asciz "COLUMNA"
 str_hint_region: .asciz "REGION"
 
 ;; ----------------------------------------------------------------------------
@@ -1820,15 +1989,11 @@ game_anim_reset::
 
 _game_cat_frame:
     push bc
-    ld hl, #anim_frames_big
-    ld e, a
-    ld a, (board_cell_w)
-    cp #8
-    jr z, _gcf_table
-    ld hl, #anim_frames_small
-_gcf_table:
-    ld a, e
+    ld b, a
+    call _game_cell_table
+    ld a, b
     add a, a
+    add a, #CELL_SPRITE_ANIM
     ld e, a
     ld d, #0
     add hl, de
@@ -1852,8 +2017,6 @@ _gcf_table:
     pop bc
     ret
 
-anim_frames_big: .dw catdoku_cat_blink_pixels, catdoku_cat_hop_pixels
-anim_frames_small: .dw catdoku_cat_small_blink_pixels, catdoku_cat_small_hop_pixels
 
 _game_nth_cat:
     ld d, a                       ; D = cats still to skip

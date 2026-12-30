@@ -189,7 +189,7 @@ ui_box::
     add a, e
     dec a
     ld (ui_ty), a
-    ld a, #PEN_DARK_BLUE
+    ld a, #PEN_BG
     call ui_pen_byte
     ld (ui_pbyte), a
     push bc
@@ -454,7 +454,7 @@ _uh_draw:
     ld a, (ui_char)
     cp #':'
     jr nz, _uh_next
-    ld a, #PEN_WHITE
+    ld a, #PEN_TEXT
     ld (ui_help_pen), a
 _uh_next:
     ld hl, #ui_tx

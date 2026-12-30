@@ -42,7 +42,10 @@ KEYS = {"up": (0, 0xFE), "right": (0, 0xFD), "down": (0, 0xFB), "left": (1, 0xFE
 
 STATE_MENU, STATE_LEVEL_SELECT, STATE_RULES, STATE_CONFIRM_NEW, STATE_TUTORIAL = 0, 1, 7, 8, 11
 # Pens of assets/palette.json (PEN_* in common.inc)
-PEN_BLACK, PEN_YELLOW, PEN_DARK_RED, PEN_ORANGE, PEN_SEA_GREEN, PEN_WHITE = 0, 4, 6, 7, 9, 12
+PEN_BLACK, PEN_BG, PEN_GREY, PEN_CARD, PEN_YELLOW, PEN_TEXT2 = 0, 1, 2, 3, 4, 5
+PEN_DARK_RED, PEN_ORANGE, PEN_TEXT, PEN_DONE, PEN_RED, PEN_WHITE = 6, 7, 8, 9, 11, 12
+# Pen of each region (game.s fc_region_pens): its ticks are grey, white on the grey one
+REGION_PENS = (8, 10, 9, 5, 13, 15, 7, 14, 12, 4, 2)
 MENU_CONTINUE, MENU_RULES, MENU_AUTO_MARK = 1, 2, 3
 SAVE_FLAG_AUTO_MARK = 0x80
 SAVE_RESUME, SAVE_ENTRIES = 8, 134                # CATDOKU.SAV version 6 (save.s)
@@ -67,11 +70,13 @@ class HostChecks(unittest.TestCase):
 
     def test_level_table_is_consistent(self):
         text = (PROJECT / "generated" / "catdoku_levels.s").read_text()
-        entries = [tuple(map(int, m)) for m in re.findall(r"^\s+\.dw (\d+), (\d+), (\d+)$", text, re.M)]
+        # 3 bytes a level: offset of its last packed byte, unpacked size
+        entries = [tuple(map(int, m)) for m in re.findall(r"^\s+\.dw (\d+)\n\s+\.db (\d+)$", text, re.M)]
         self.assertEqual(len(entries), 200)
         offset = 0
-        for index, (start, packed, unpacked) in enumerate(entries):
-            self.assertEqual(start, offset, f"level {index} does not follow the previous one")
+        for index, (last, unpacked) in enumerate(entries):
+            packed = last + 1 - offset
+            self.assertGreater(packed, 0, f"level {index} does not follow the previous one")
             # EASY: 20 5x5, 20 6x6; MEDIUM 7, HARD 8, EXPERT 9; MASTER: 20 10x10, 20 11x11
             n = (5, 6)[index // 20] if index < 40 else 6 + index // 40 if index < 160 else 10 + (index - 160) // 20
             self.assertEqual(unpacked, 6 + n * n + 2 * n, f"level {index}: header + grid + cats")
@@ -215,22 +220,26 @@ class Emulator(unittest.TestCase):
         return rows
 
     @staticmethod
-    def design(index: int) -> list[list[int]]:
-        """Screen `index` (0 menu, 1 level select, 2 game) of docs/maqueta.png as pens:
-        each screen is 156x196 pixels drawn at 2x, placed at (2, 2) of 160x200."""
+    def background(name: str) -> list[list[int]]:
+        """assets/src/ui_<name>.png as pens, [y][x]."""
         from PIL import Image
         values = json.loads((PROJECT / "assets" / "palette.json").read_text())["values"]
         level = (0, 128, 255)
         pen = {}
         for p, v in enumerate(values):
             pen.setdefault((level[v // 3 % 3], level[v // 9], level[v % 3]), p)
-        image = Image.open(PROJECT / "docs" / "maqueta.png").convert("RGB")
-        x0 = (12, 340, 668)[index]
-        rows = [[0] * 160 for _ in range(200)]
-        for y in range(196):
-            for x in range(156):
-                rows[y + 2][x + 2] = pen[image.getpixel((x0 + 2 * x, 20 + 2 * y))]
-        return rows
+        image = Image.open(PROJECT / "assets" / "src" / f"ui_{name}.png").convert("RGB")
+        return [[pen[image.getpixel((x, y))] for x in range(160)] for y in range(200)]
+
+    @staticmethod
+    def rect(x: int, y: int, w: int, h: int) -> set:
+        return {(x + i, y + j) for i in range(w) for j in range(h)}
+
+    def menu_cards(self) -> set:
+        """The pixels of the five menu cards (drawn by menu_draw_item)."""
+        x, y = common_constant("MENU_BOX_X"), common_constant("MENU_ITEM_Y")
+        return self.rect(x, y, common_constant("MENU_BOX_W"),
+                         4 * common_constant("MENU_ITEM_STEP") + common_constant("MENU_BOX_H"))
 
     def export(self, emu) -> Path:
         image = base64.b64decode(emu.call("disc.export", {"drive": 0})["data_base64"])
@@ -316,9 +325,11 @@ class Emulator(unittest.TestCase):
     def test_the_cursor_has_a_black_shadow_down_and_right(self):
         big = [(0, 0, 4, 1), (0, 0, 1, 4), (9, 0, 4, 1), (12, 0, 1, 4),
                (0, 12, 4, 1), (0, 9, 1, 4), (9, 12, 4, 1), (12, 9, 1, 4)]
+        mid = [(0, 0, 3, 1), (0, 0, 1, 4), (6, 0, 3, 1), (8, 0, 1, 4),
+               (0, 12, 3, 1), (0, 9, 1, 4), (6, 12, 3, 1), (8, 9, 1, 4)]
         small = [(0, 0, 3, 1), (0, 0, 1, 3), (4, 0, 3, 1), (6, 0, 1, 3),
                  (0, 8, 3, 1), (0, 6, 1, 3), (4, 8, 3, 1), (6, 6, 1, 3)]
-        for difficulty, item in ((0, 0), (4, 20)):                         # 5x5 and 11x11
+        for difficulty, item in ((0, 0), (2, 0), (4, 20)):                 # 5x5, 8x8 and 11x11
             emu = self.boot()
             self.open_level(emu, difficulty, item)
             self.tap(emu, "right", 40)     # cell (0, 1): the shadow must follow the cursor
@@ -326,7 +337,7 @@ class Emulator(unittest.TestCase):
             px, py = 2 * (bx + cw) + 1, by + 1     # top-left pixel of the corners
             white, black = common_constant("PEN_WHITE"), common_constant("PEN_BLACK")
             screen = self.pens(emu)
-            arms = big if cw == 8 else small
+            arms = {8: big, 6: mid, 5: small}[cw]
             lit = {(px + dx + i, py + dy + j) for dx, dy, w, h in arms for i in range(w) for j in range(h)}
             shadow = {(x + 1, y + 1) for x, y in lit} - lit
             self.assertEqual({screen[y][x] for x, y in lit}, {white}, f"n={n}")
@@ -335,40 +346,31 @@ class Emulator(unittest.TestCase):
             self.assertLessEqual(lit | shadow, inside, f"n={n}: the corners leave the cell (gap ticks)")
 
     def test_cell_ticks_are_grey(self):
-        for difficulty, item, regions in ((3, 0, 9), (4, 20, 11)):         # 9x9 and 11x11
+        # Between two cells of one region, the 2-pixel tick in the middle of the
+        # gap (16x16: pixels 7-8 / lines 7-8; 12x16: 5-6 / 7-8; 10x12: 4-5 /
+        # 5-6): grey, white on the grey region.
+        for difficulty, item in ((0, 0), (3, 0), (4, 20)):                 # 5x5, 9x9 and 11x11
             emu = self.boot()
             self.open_level(emu, difficulty, item)
             n, bx, by, cw, ch = self.geometry(emu)
-            grey, blue = common_constant("PEN_GREY"), common_constant("PEN_DARK_BLUE")
             screen = self.pens(emu)
-            seen = {}
-            for y in range(by, by + ch * n):
-                for x in range(2 * bx, 2 * bx + 2 * cw * n):
-                    if screen[y][x] in (grey, blue):
-                        left = x - 1           # ticks are 1 or 2 pixels wide: its region is to the left
-                        while screen[y][left] in (grey, blue):
-                            left -= 1
-                        region = screen[y][left]
-                        seen.setdefault(region, set()).add(screen[y][x])
-            self.assertEqual(len(seen), regions, seen)
-            for region, ticks in seen.items():
-                self.assertEqual(ticks, {grey}, f"n={n} region pen {region}")
-            # Exactly where: between two cells of one region, the 2-pixel tick in
-            # the middle of the gap (16x16: pixels 7-8 / lines 7-8; 10x12: 4-5 / 5-6).
             grid = emu.read("catdoku_grid", n * n)
             mid_x, mid_y = cw - 1, ch // 2 - 1
             for r in range(n):
                 for c in range(n):
+                    region = grid[r * n + c]
+                    tick = PEN_WHITE if REGION_PENS[region] == PEN_GREY else PEN_GREY
                     x0, y0 = 2 * (bx + cw * c), by + ch * r
-                    if c + 1 < n and grid[r * n + c] == grid[r * n + c + 1]:
-                        self.assertEqual({screen[y0 + mid_y + j][x0 + 2 * cw - 1] for j in (0, 1)}, {grey},
+                    self.assertEqual(screen[y0 + ch // 2 - 3][x0 + cw], REGION_PENS[region], f"n={n} cell {(r, c)}")
+                    if c + 1 < n and region == grid[r * n + c + 1]:
+                        self.assertEqual({screen[y0 + mid_y + j][x0 + 2 * cw - 1] for j in (0, 1)}, {tick},
                                          f"n={n} cell {(r, c)}: tick on the right")
-                    if r + 1 < n and grid[r * n + c] == grid[(r + 1) * n + c]:
-                        self.assertEqual({screen[y0 + ch - 1][x0 + mid_x + i] for i in (0, 1)}, {grey},
+                    if r + 1 < n and region == grid[(r + 1) * n + c]:
+                        self.assertEqual({screen[y0 + ch - 1][x0 + mid_x + i] for i in (0, 1)}, {tick},
                                          f"n={n} cell {(r, c)}: tick below")
 
     def test_yellow_marks_show_the_cursor_row_and_column(self):
-        yellow, black = common_constant("PEN_YELLOW"), common_constant("PEN_BLACK")
+        yellow, black = PEN_YELLOW, PEN_BG         # off: the background colour
         for difficulty, item in ((0, 0), (3, 0), (4, 20)):                 # 5x5, 9x9, 11x11
             emu = self.boot()
             self.open_level(emu, difficulty, item)
@@ -451,7 +453,7 @@ class Emulator(unittest.TestCase):
         self.assertEqual(self.byte(emu, "game_state"), STATE_RULES)
         screen = self.pens(emu)
         top = 16 + 5                       # menu_title_box at line 16, text 5 lines below
-        yellow, fill = common_constant("PEN_YELLOW"), common_constant("PEN_DARK_RED")
+        yellow, fill = PEN_YELLOW, PEN_CARD
         lines = [screen[top + y] for y in range(12)]
         self.assertTrue(any(yellow in line for line in lines), "no title text")
         for k in range(6):
@@ -492,7 +494,7 @@ class Emulator(unittest.TestCase):
         self.assertIn(seconds, (1007, 1008), "the base plus the frames played")
         pending = (self.word(emu, "fwk_system_frame_count") - self.word(emu, "game_timer_start")) & 0xFFFF
         self.assertLess(pending, 50, "whole seconds must leave game_timer_start (16-bit wrap after 1310 s)")
-        self.assertEqual(emu.read("game_time_digits", 5), f"{seconds}".encode() + b"\0", "TIME shows 4 digits")
+        self.assertEqual(emu.read("game_seconds_buf", 5), f"{seconds}".encode() + b"\0", "TIME shows 4 digits")
 
     def test_each_difficulty_has_its_time_limit(self):
         limits = (1000, 1500, 2000, 3000, 4000)                       # EASY .. MASTER
@@ -517,7 +519,7 @@ class Emulator(unittest.TestCase):
         best = self.word(emu, "game_timer_seconds")
         line = self.pens(emu)[common_constant("MV_BEST_Y") + 2]
         self.assertIn(PEN_YELLOW, line)
-        self.assertNotIn(PEN_WHITE, line, "NEW BEST! has no white number")
+        self.assertNotIn(PEN_TEXT, line, "NUEVO RECORD! has no number")
         self.tap(emu, "return", 150)       # next level
         self.assertEqual(self.byte(emu, "game_state"), 2)
         self.assertEqual(self.byte(emu, "current_level_id"), 1)
@@ -534,7 +536,7 @@ class Emulator(unittest.TestCase):
         self.assertEqual(self.byte(emu, "game_state"), common_constant("STATE_VICTORY"))
         self.assertEqual(self.byte(emu, "game_new_best"), 0)
         self.assertEqual(self.word(emu, "game_prev_best"), best)
-        self.assertIn(PEN_WHITE, self.pens(emu)[common_constant("MV_BEST_Y") + 2], "BEST:n: white number")
+        self.assertIn(PEN_TEXT, self.pens(emu)[common_constant("MV_BEST_Y") + 2], "MEJOR:n: the number")
         self.tap(emu, "esc", 100)
         self.assertEqual(self.byte(emu, "game_state"), STATE_LEVEL_SELECT)
 
@@ -556,33 +558,41 @@ class Emulator(unittest.TestCase):
     def differences(self, screen, design):
         return sorted((x, y) for y in range(200) for x in range(160) if screen[y][x] != design[y][x])
 
-    def test_menu_and_level_select_match_the_design(self):
-        # Pixel for pixel, except ":" where the design writes "=" (kept on purpose).
-        # The menu boxes moved (five items since MUSIC): the menu is compared
-        # outside them, and test_the_menu_has_five_items checks them.
+    def test_menu_and_level_select_match_their_backgrounds(self):
+        # The code draws only the menu cards; on the level select, the
+        # difficulty card, the selected level, the best time and the help.
         emu = self.boot()
-        boxes = {(x, y) for x in range(common_constant("MENU_BOX_X"), common_constant("MENU_BOX_X") + common_constant("MENU_BOX_W"))
-                 for y in range(common_constant("MENU_ITEM_Y"), 192)}
-        self.assertEqual([d for d in self.differences(self.pens(emu), self.design(0)) if d not in boxes], [])
+        cards = self.menu_cards()
+        changed = set(self.differences(self.pens(emu), self.background("menu")))
+        self.assertTrue(changed, "the cards are drawn")
+        self.assertLessEqual(changed, cards)
         self.tap(emu, "return", 60)
-        for _ in range(3):
-            self.tap(emu, "space", 30)                                     # EXPERT, as the design
-        colons = [(76, 163), (78, 163), (76, 165), (78, 165)]                # BEST:
-        colons += [(x, y) for x in (30, 32, 74, 76, 134, 136) for y in (188, 190)]   # help bar
-        self.assertEqual(self.differences(self.pens(emu), self.design(1)), sorted(colons))
+        allowed = (self.rect(common_constant("LS_DIFF_X"), common_constant("LS_DIFF_Y"),
+                             common_constant("LS_DIFF_W"), common_constant("LS_DIFF_H"))
+                   | self.rect(common_constant("LS_BOX_X"), common_constant("LS_BOX_Y"),
+                               common_constant("LS_BOX_W"), common_constant("LS_BOX_H"))
+                   | self.rect(common_constant("LS_BEST_X"), common_constant("LS_BEST_Y"),
+                               common_constant("LS_BEST_W"), common_constant("LS_BEST_H"))
+                   | self.rect(4, 182, 152, 14))
+        changed = set(self.differences(self.pens(emu), self.background("levels")))
+        self.assertLessEqual(changed, allowed)
+        screen = self.pens(emu)
+        self.assertEqual(screen[common_constant("LS_BOX_Y") + 1][common_constant("LS_BOX_X") + 1], PEN_YELLOW,
+                         "the selected level is a yellow card")
 
     def test_the_paw_follows_the_menu_selection(self):
         emu = self.boot()
-        paw = [(41, 120), (43, 120), (40, 121), (42, 121), (44, 121), (42, 122)]
+        x0, y0, step = common_constant("MENU_BOX_X"), common_constant("MENU_ITEM_Y"), common_constant("MENU_ITEM_STEP")
+        paw = [(1, 0), (3, 0), (0, 1), (2, 1), (4, 1), (2, 2)]
         def item(screen, n):
-            y = 116 + 15 * n
-            return screen[y + 1][40], [screen[py + 15 * n][px] for px, py in paw]
+            y = y0 + step * n
+            return screen[y + 1][x0 + 5], [screen[y + 6 + py][x0 + 3 + px] for px, py in paw]
         screen = self.pens(emu)
-        self.assertEqual(item(screen, 0), (PEN_YELLOW, [PEN_DARK_RED] * 6))
+        self.assertEqual(item(screen, 0), (PEN_YELLOW, [PEN_BG] * 6))
         self.tap(emu, "down")                                               # CONTINUE is disabled: RULES
         screen = self.pens(emu)
-        self.assertEqual(item(screen, 0), (PEN_DARK_RED, [PEN_DARK_RED] * 6), "old box back to normal")
-        self.assertEqual(item(screen, 2), (PEN_YELLOW, [PEN_DARK_RED] * 6))
+        self.assertEqual(item(screen, 0), (PEN_CARD, [PEN_CARD] * 6), "old card back to normal")
+        self.assertEqual(item(screen, 2), (PEN_YELLOW, [PEN_BG] * 6))
 
     def test_completed_levels_are_green_in_their_difficulty_only(self):
         emu = self.boot()
@@ -597,35 +607,37 @@ class Emulator(unittest.TestCase):
         self.tap(emu, "down")                                               # CONTINUE: first not completed
         self.tap(emu, "return", 60)
         def number_pens(screen, item):
-            x, y = 10 + 18 * (item % 8) + 4, 54 + 20 * (item // 8) + 4
-            return {screen[y + r][x + c] for r in range(6) for c in range(7)} - {PEN_BLACK, PEN_DARK_RED}
+            x = common_constant("LS_BOX_X") + 18 * (item % 8) + 4
+            y = common_constant("LS_BOX_Y") + 20 * (item // 8) + 4
+            return {screen[y + r][x + c] for r in range(6) for c in range(7)} - {PEN_CARD}
         screen = self.pens(emu)
-        self.assertEqual(number_pens(screen, 1), {PEN_SEA_GREEN})
-        self.assertEqual(number_pens(screen, 2), {PEN_WHITE})
-        self.tap(emu, "space", 30)                                          # EASY: 02 not completed
-        self.assertEqual(number_pens(self.pens(emu), 1), {PEN_WHITE})
+        self.assertEqual(number_pens(screen, 1), {PEN_DONE})
+        self.assertEqual(number_pens(screen, 2), {PEN_TEXT})
+        self.tap(emu, "space", 30)                                          # MEDIO: 02 not completed
+        self.assertEqual(number_pens(self.pens(emu), 1), {PEN_TEXT})
 
     def test_every_board_size_is_centred(self):
-        # The orange frame around the board: centred horizontally, and vertically
-        # on line 101.5 (n = 9 sits where the design puts it, frame at 6..153, 28..175).
-        # EASY 01 is 5x5 and EASY 21 is 6x6; then MEDIUM, HARD and EXPERT; MASTER 01
-        # is 10x10 and MASTER 21 11x11, in 10x12 cells (5 bytes: an odd board width
-        # in bytes sits one pixel left of the centre).
+        # The frame two pixels around the board (black in between): centred in
+        # the area left of the panel (pixels 4..121) and on line 102.5. Cells:
+        # 16x16 up to 6x6, 12x16 from 7x7 to 9x9, 10x12 in MASTER.
         for difficulty, item, n in ((0, 0, 5), (0, 20, 6), (1, 0, 7), (2, 0, 8), (3, 0, 9),
                                     (4, 0, 10), (4, 20, 11)):
             with self.subTest(n=n):
                 emu = self.boot()
                 self.open_level(emu, difficulty, item)
-                self.assertEqual(self.byte(emu, "catdoku_n"), n)
+                n2, bx, by, cw, ch = self.geometry(emu)
+                self.assertEqual(n2, n)
+                w, h = (16, 16) if n < 7 else (12, 16) if n < 10 else (10, 12)
+                self.assertEqual((cw, ch), (w // 2, h))
+                left, top, right, bottom = 2 * bx - 2, by - 2, 2 * bx + w * n + 1, by + h * n + 1
                 screen = self.pens(emu)
-                points = [(x, y) for y in range(25, 182) for x in range(4, 156) if screen[y][x] == PEN_ORANGE]
-                left, right = min(x for x, _ in points), max(x for x, _ in points)
-                top, bottom = min(y for _, y in points), max(y for _, y in points)
-                w, h = (16, 16) if n < 10 else (10, 12)
-                self.assertEqual((self.byte(emu, "board_cell_w"), self.byte(emu, "board_cell_h")), (w // 2, h))
-                self.assertEqual((right - left + 1, bottom - top + 1), (w * n + 4, h * n + 4))
-                self.assertIn(left + right, (157, 159))
-                self.assertEqual(top + bottom, 203)
+                frame = {(x, y) for x in range(left, right + 1) for y in (top, bottom)}
+                frame |= {(x, y) for y in range(top, bottom + 1) for x in (left, right)}
+                self.assertEqual({screen[y][x] for x, y in frame}, {PEN_TEXT2})
+                ring = {(x, y) for x in range(left + 1, right) for y in (top + 1, bottom - 1)}
+                self.assertEqual({screen[y][x] for x, y in ring}, {PEN_BLACK})
+                self.assertIn(left + right, (123, 125))
+                self.assertEqual(top + bottom, 205)
 
     def test_new_game_asks_before_erasing_and_continue_needs_progress(self):
         emu = self.boot()
@@ -655,31 +667,30 @@ class Emulator(unittest.TestCase):
         self.assertEqual(self.byte(again, "catdoku_save_count"), 0)
         self.assertEqual(again.read("catdoku_save_buffer", 7), b"CATDOKU")
 
-    def test_the_time_is_centred_as_it_grows(self):
+    def test_the_panel_shows_lives_time_best_and_the_hint_cost(self):
         emu = self.boot()
         self.open_level(emu)
-        for seconds in (2, 12):
-            emu.run(50 * seconds)
-            with self.subTest(seconds=self.byte(emu, "game_timer_seconds")):
-                screen = self.pens(emu)
-                x0, w = common_constant("TIME_FRAME_X"), common_constant("TIME_FRAME_W")
-                columns = {x for y in range(14, 20) for x in range(x0 + 1, x0 + w - 1) if screen[y][x] in (PEN_YELLOW, PEN_WHITE)}
-                self.assertTrue(columns, "the time is not drawn")
-                self.assertLessEqual(abs((min(columns) + max(columns)) - (2 * x0 + w - 1)), 1, sorted(columns))
-
-    def test_the_lives_and_time_boxes_are_centred_as_a_pair(self):
-        emu = self.boot()
-        self.open_level(emu)
+        emu.run(100)
         screen = self.pens(emu)
-        border = [x for x in range(160) if screen[16][x] == PEN_ORANGE]       # the two boxes' sides
-        self.assertEqual(len(border), 4, border)
-        self.assertEqual(border[0] + border[-1], 159, f"pair not centred: {border}")
-        lives, time = border[1] - border[0], border[3] - border[2]
-        self.assertEqual(lives, time, "both boxes have the same width")
-        for left, right in ((border[0], border[1]), (border[2], border[3])):
-            text = [x for x in range(left + 1, right) if screen[16][x] in (PEN_YELLOW, PEN_WHITE)]
-            self.assertTrue(text)
-            self.assertLessEqual(abs(left + right - text[0] - text[-1]), 2, f"text off-centre in {left}..{right}")
+        x = common_constant("HUD_VALUE_X")
+        def area(y, h=6):
+            return {screen[y + j][x + i] for i in range(29) for j in range(h)}
+        self.assertEqual(area(common_constant("HUD_LIVES_Y")), {PEN_CARD, PEN_RED, PEN_TEXT}, "heart and lives")
+        time = [screen[common_constant("HUD_TIME_Y") + j][x:x + 29] for j in range(12)]
+        self.assertTrue(any(PEN_YELLOW in row for row in time), "the time")
+        for k in range(6):
+            self.assertEqual(time[2 * k], time[2 * k + 1], "the time is double height")
+        self.assertEqual(area(common_constant("HUD_BEST_Y")), {PEN_CARD, PEN_TEXT}, "MEJOR: --")
+        cost = area(common_constant("HUD_HINT_Y"))
+        self.assertEqual(cost, {PEN_YELLOW, PEN_BG}, "+15 S on the yellow card")
+        title = {screen[common_constant("HUD_TITLE_Y") + j][common_constant("HUD_TITLE_X") + i]
+                 for i in range(40) for j in range(12)}
+        self.assertEqual(title, {PEN_BG, PEN_YELLOW, PEN_TEXT}, "FACIL 01")
+        before = [screen[common_constant("HUD_HINT_Y") + j][x:x + 29] for j in range(6)]
+        self.tap(emu, "h", 40)
+        self.assertEqual(self.byte(emu, "game_hints_used"), 1)
+        after = [self.pens(emu)[common_constant("HUD_HINT_Y") + j][x:x + 29] for j in range(6)]
+        self.assertNotEqual(after, before, "+30 S for the next one")
 
     def test_a_version_1_save_forgets_progress_and_keeps_auto_mark(self):
         emu = self.boot()
@@ -964,11 +975,12 @@ class Emulator(unittest.TestCase):
         self.assertEqual(self.byte(emu, "menu_selection"), common_constant("MENU_ITEM_MUSIC"))
         top = common_constant("MENU_ITEM_Y") + 4 * common_constant("MENU_ITEM_STEP")
         screen = self.pens(emu)
-        self.assertEqual(screen[top + 1][40], PEN_YELLOW, "MUSIC box selected")
-        self.assertLess(top + common_constant("MENU_BOX_H"), 192, "the last box stays inside the frame")
-        before = [row[:] for row in screen[top:top + 13]]
-        self.tap(emu, "return", 200)                                    # MUSIC:OFF, written
-        self.assertNotEqual([row[:] for row in self.pens(emu)[top:top + 13]], before, "the item shows OFF")
+        self.assertEqual(screen[top + 1][common_constant("MENU_BOX_X") + 5], PEN_YELLOW, "MUSICA card selected")
+        self.assertLess(top + common_constant("MENU_BOX_H"), 182, "the last card stays above the help bar")
+        h = common_constant("MENU_BOX_H")
+        before = [row[:] for row in screen[top:top + h]]
+        self.tap(emu, "return", 200)                                    # MUSICA:NO, written
+        self.assertNotEqual([row[:] for row in self.pens(emu)[top:top + h]], before, "the item shows NO")
         self.tap(emu, "down")
         self.assertEqual(self.byte(emu, "menu_selection"), common_constant("MENU_ITEM_MUSIC"), "last item")
         again = self.boot(self.export(emu))
@@ -1040,7 +1052,7 @@ class Emulator(unittest.TestCase):
         seen = []
         for _ in range(40):                                             # longer than a hint blinks
             emu.run(9)
-            seen.append(self.pens(emu)[y][x] == PEN_WHITE)
+            seen.append(self.pens(emu)[y][x] == PEN_BLACK)             # hint_pen
         self.assertEqual((set(seen[:20]), set(seen[20:])), ({False, True}, {False, True}))
         self.tap(emu, "esc", 300)
         self.assertEqual(self.byte(emu, "game_state"), STATE_LEVEL_SELECT)
@@ -1184,14 +1196,13 @@ class Emulator(unittest.TestCase):
             gap, extra = common_constant("ANIM_BLINK_GAP"), common_constant("ANIM_BLINK_GAP_RANDOM")
             self.assertTrue(gap - 2 <= wait <= gap + extra, f"next blink in {wait} frames")
 
-    def test_menu_cats_blink_and_the_window_comes_back_as_the_design(self):
+    def test_menu_cats_blink_and_come_back_as_the_background(self):
         emu = self.boot()
-        boxes = {(x, y) for x in range(common_constant("MENU_BOX_X"), common_constant("MENU_BOX_X") + common_constant("MENU_BOX_W"))
-                 for y in range(common_constant("MENU_ITEM_Y"), 192)}
-        design = self.design(0)
+        boxes = self.menu_cards()
+        design = self.background("menu")
         emu.write("catdoku_anim_hold", 0)
-        eyes = {0: {(x, y) for x in range(49, 63) for y in range(86, 92)},      # grey cat
-                1: {(x, y) for x in range(97, 111) for y in range(90, 92)}}     # orange cat
+        eyes = {0: self.rect(48, 132, 14, 4),                                   # grey cat
+                1: self.rect(12, 120, 14, 10)}                                  # orange cat
         seen = set()
         for _ in range(8):
             emu.write("menu_blink_wait", 1)
@@ -1277,18 +1288,17 @@ class Emulator(unittest.TestCase):
         self.open_level(emu)
         self.assertEqual(self.byte(emu, "game_lives"), 1)
         screen = self.pens(emu)
-        box = [screen[y][common_constant("LIVES_BOX_X"):common_constant("LIVES_BOX_X") + common_constant("LIVES_BOX_W")]
-               for y in range(14, 20)]
-        self.assertTrue(any(PEN_YELLOW in row for row in box) and any(PEN_WHITE in row for row in box),
-                        "LIVES: yellow, the number white")
+        lives_y, lives_x = common_constant("HUD_LIVES_Y"), common_constant("HUD_VALUE_X")
+        box = [screen[y][lives_x:lives_x + 29] for y in range(lives_y, lives_y + 6)]
+        self.assertTrue(any(PEN_RED in row for row in box) and any(PEN_TEXT in row for row in box),
+                        "VIDAS: the heart and the number")
         col = self.wrong_cat(emu, 0)
         self.assertEqual(self.byte(emu, "game_state"), common_constant("STATE_LIFE_LOST"))
         self.assertEqual(self.byte(emu, "game_lives"), 0)
         self.assertEqual(emu.read("catdoku_marks", col + 1)[col], 2, "the wrong cell gets an X, not a cat")
-        lives_box = [row[common_constant("LIVES_BOX_X"):common_constant("LIVES_BOX_X") + common_constant("LIVES_BOX_W")]
-                     for row in self.pens(emu)[14:20]]
-        self.assertNotEqual(lives_box, box, "the LIVES box shows 0 under the window")
-        window = self.pens(emu)[80 + 8]                                 # ML_BOX_Y + 6..: "NO CAT THERE"
+        lives_box = [row[lives_x:lives_x + 29] for row in self.pens(emu)[lives_y:lives_y + 6]]
+        self.assertNotEqual(lives_box, box, "the VIDAS card shows 0 under the window")
+        window = self.pens(emu)[80 + 8]                                 # ML_BOX_Y + 6..: "AHI NO HABIA GATO"
         self.assertIn(PEN_YELLOW, window)
         seconds = self.word(emu, "game_timer_seconds")
         emu.run(150)
@@ -1298,7 +1308,7 @@ class Emulator(unittest.TestCase):
         self.assertEqual(self.byte(emu, "game_state"), 2, "any key: back to the game")
         self.assertLessEqual(self.word(emu, "game_timer_seconds"), seconds + 2,
                              "the 3 s under the window do not count")
-        self.assertEqual(self.pens(emu)[80 + 8][common_constant("LIVES_BOX_X") + 40:120].count(PEN_YELLOW), 0,
+        self.assertEqual(self.pens(emu)[80 + 8][24:100].count(PEN_YELLOW), 0,
                          "the window is gone (board redrawn)")
         self.wrong_cat(emu, 1)
         self.assertEqual(self.byte(emu, "game_state"), 6, "the second wrong cat: GAME OVER")

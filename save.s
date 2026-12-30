@@ -55,12 +55,15 @@ sw_level: .db 0
 sl_keep: .db 0                    ; AUTO MARK bit carried over a version change
 sw_time: .dw 0
 
-;; "SAVING" message: a box over the board (bytes 24..55 = pixels 48..111,
-;; lines 88..111). The background is captured first and put back afterwards.
-SAVE_MSG_WIDTH = 32
-SAVE_MSG_HEIGHT = 24
-save_msg_window: .db 24
-    .dw 88
+;; "GUARDANDO" message: a box in the middle of the screen (bytes 28..51 =
+;; pixels 56..103, lines 94..107). The background is captured first and put
+;; back afterwards.
+SAVE_MSG_X = 28
+SAVE_MSG_Y = 94
+SAVE_MSG_WIDTH = 24
+SAVE_MSG_HEIGHT = 14
+save_msg_window: .db SAVE_MSG_X
+    .dw SAVE_MSG_Y
     .db SAVE_MSG_WIDTH, SAVE_MSG_HEIGHT, 0x00, 0x00
 save_msg_background: .ds SAVE_MSG_WIDTH * SAVE_MSG_HEIGHT
 
@@ -76,7 +79,7 @@ save_descriptor:
     .db 0
 ;; catdoku_game_palette as firmware colour numbers (assets/palette.json), then
 ;; the border (black, as main.s sets it at boot).
-save_palette_fw: .db 0, 1, 13, 10, 24, 17, 3, 15, 12, 19, 23, 6, 26, 5, 21, 14, 0
+save_palette_fw: .db 0, 4, 13, 5, 24, 17, 3, 15, 25, 22, 23, 6, 26, 16, 21, 14, 0
 save_disk_buffer: .ds FWK_DISK_BUFFER_SIZE
 
 ;; ---- Code area ----
@@ -385,18 +388,18 @@ _save_message_show:
     ld ix, #save_msg_window
     ld de, #save_msg_background
     call fwk_window_capture
-    ld b, #48
-    ld c, #88
-    ld d, #64
-    ld e, #24
-    ld h, #PEN_ORANGE
-    ld l, #PEN_DARK_RED
+    ld b, #SAVE_MSG_X * 2
+    ld c, #SAVE_MSG_Y
+    ld d, #SAVE_MSG_WIDTH * 2
+    ld e, #SAVE_MSG_HEIGHT
+    ld h, #PEN_ACCENT
+    ld l, #PEN_CARD
     call ui_box
     ld iy, #_str_saving
-    ld b, #48
-    ld d, #64
-    ld c, #97
-    ld a, #PEN_YELLOW
+    ld b, #SAVE_MSG_X * 2
+    ld d, #SAVE_MSG_WIDTH * 2
+    ld c, #SAVE_MSG_Y + 4
+    ld a, #PEN_ACCENT
     jp ui_text_in
 
 _save_message_hide:
@@ -407,7 +410,7 @@ _save_message_hide:
     ld hl, #save_msg_background
     jp fwk_window_restore
 
-_str_saving: .asciz "SAVING"     ; the big font has no "."
+_str_saving: .asciz "GUARDANDO"
 
 ;; ----------------------------------------------------------------------------
 ;; save_write

@@ -16,6 +16,18 @@
       ]
     },
     {
+      "source": "src/sprites_mid.png",
+      "width": 12,
+      "height": 16,
+      "symbol": "catdoku_sprites_mid",
+      "tiles": [
+        "catdoku_cat_mid_pixels",
+        "catdoku_mark_mid_pixels",
+        "catdoku_cat_mid_blink_pixels",
+        "catdoku_cat_mid_hop_pixels"
+      ]
+    },
+    {
       "source": "src/sprites_small.png",
       "width": 10,
       "height": 12,

@@ -1,13 +1,14 @@
 {
-  "hash": "394e93cffab9755759f158780c33f0e930ef1186b067e9fb5e4ff24d92cc535a",
+  "hash": "558fed7d6bdac5787e051eff6c610d9f9a78bc1f8d7496a0e53d571616e09195",
   "outputs": {
     "generated/assets.inc": "5f56291674c5e17f6643d3fd19f9be94aff0f4e5a2ef9b0ac28876d492879710",
-    "generated/assets.s": "9ef7df565124c0b424f7f158ad061372ef1e95cf0b08a31c05e1d5e7e5547c43"
+    "generated/assets.s": "fb69a1c7eb5a690813b93378222db56a8f0cbd8c41e2443358e7ab72a506dedb"
   },
   "sources": {
-    "palette.json": "e8566e4388a3edd77536a483c846ccc6efa480cdc0dbc730c5ca3e4cb3d48d0c",
-    "src/sprites.png": "58f164d76fbbe5aedce950e6978a9be77f27834e966dd36b0b77dd0fa89aae63",
-    "src/sprites_small.png": "0114736b91bd9694d45fd6a523c1f5a8c0bd9b3aaf5310167e18c38a0c44f3f0"
+    "palette.json": "9f0472b316691072a9c1f23a68a40fb0a69fd79d42312324d11c67991f962971",
+    "src/sprites.png": "a7f932a2672902cb439a2900897cdb2933b76b0969d41d67d2844ca5450cb9cc",
+    "src/sprites_mid.png": "0e0cc37713204f99ab61eb75c142689dad136dd0bba69d07c8ac73764bc49f7a",
+    "src/sprites_small.png": "00b5851a8cd853835f751b24c5aa83ed1ee5d6e29b1a9c13051f89da26708cdb"
   },
   "version": 1
 }
