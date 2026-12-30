@@ -65,26 +65,26 @@ tut_steps::
     .db 2, 2, 0, TUT_TOUCH
     .dw str_tut_3, str_tut_place, str_tut_right
 
-str_tut_1: .asciz "ONE CAT PER COLOUR"
-str_tut_2: .asciz "ONE PER ROW AND COLUMN"
-str_tut_3: .asciz "CATS NEVER TOUCH"
-str_tut_ask_1: .asciz "TRY ANOTHER CAT IN ITS COLOUR"
-str_tut_ask_2: .asciz "TRY ANOTHER CAT IN ITS ROW"
-str_tut_ask_3: .asciz "NOW TRY IN ITS COLUMN"
-str_tut_ask_4: .asciz "TRY ANOTHER CAT NEXT TO IT"
-str_tut_place: .asciz "X: NO CAT CAN GO THERE"
-str_tut_where: .asciz "PUT IT ON A BLINKING CELL"
-str_tut_why_1: .asciz "NO! ONLY ONE CAT IN EACH COLOUR"
-str_tut_why_2: .asciz "NO! ONLY ONE CAT IN EACH ROW"
-str_tut_why_3: .asciz "NO! ONLY ONE CAT IN EACH COLUMN"
-str_tut_why_4: .asciz "TOO CLOSE! NOT EVEN DIAGONALLY"
-str_tut_right: .asciz "WELL DONE! THIS CAT IS RIGHT"
-str_tut_keys: .asciz "RETURN:CAT  ESC:SKIP"
-str_tut_next: .asciz "RETURN:NEXT  ESC:SKIP"
-str_tut_end: .asciz "READY TO PLAY!"
-str_tut_end_1: .asciz "RETURN PLACES A CAT"
-str_tut_end_2: .asciz "SPACE MARKS A CELL WITH X"
-str_tut_end_3: .asciz "H GIVES YOU A HINT"
+str_tut_1: .asciz "UN GATO POR COLOR"
+str_tut_2: .asciz "UNO POR FILA Y COLUMNA"
+str_tut_3: .asciz "LOS GATOS NO SE TOCAN"
+str_tut_ask_1: .asciz "PRUEBA OTRO GATO EN SU COLOR"
+str_tut_ask_2: .asciz "PRUEBA OTRO GATO EN SU FILA"
+str_tut_ask_3: .asciz "AHORA PRUEBA EN SU COLUMNA"
+str_tut_ask_4: .asciz "PRUEBA OTRO GATO A SU LADO"
+str_tut_place: .asciz "X: AQUI NO PUEDE IR UN GATO"
+str_tut_where: .asciz "PONLO EN UNA CASILLA QUE PARPADEA"
+str_tut_why_1: .asciz "NO! SOLO UN GATO POR COLOR"
+str_tut_why_2: .asciz "NO! SOLO UN GATO POR FILA"
+str_tut_why_3: .asciz "NO! SOLO UN GATO POR COLUMNA"
+str_tut_why_4: .asciz "DEMASIADO CERCA! NI EN DIAGONAL"
+str_tut_right: .asciz "MUY BIEN! ESTE GATO ES CORRECTO"
+str_tut_keys: .asciz "RETURN:GATO  ESC:SALTAR"
+str_tut_next: .asciz "RETURN:SEGUIR  ESC:SALTAR"
+str_tut_end: .asciz "LISTO PARA JUGAR!"
+str_tut_end_1: .asciz "RETURN PONE UN GATO"
+str_tut_end_2: .asciz "ESPACIO MARCA UNA X"
+str_tut_end_3: .asciz "H TE DA UNA PISTA"
 
 ;; ----------------------------------------------------------------------------
 ;; tutorial_open
@@ -113,7 +113,7 @@ tutorial_update::
     ld (tut_step), a
     ld a, #TUT_N
     ld (catdoku_n), a
-    call board_layout
+    call board_layout_full
     ld hl, #tut_grid
     ld de, #catdoku_grid
     ld bc, #TUT_CELLS
@@ -301,11 +301,11 @@ _tss_same_lesson:
     call _tut_text_clear
     ld iy, (tut_text)
     ld c, #TUT_TEXT_Y
-    ld a, #PEN_WHITE
+    ld a, #PEN_TEXT
     call menu_text_centred
     ld iy, #str_tut_where
     ld c, #TUT_TEXT_Y + 10
-    ld a, #PEN_WHITE
+    ld a, #PEN_TEXT
     call menu_text_centred
     call game_help_clear
     ld iy, #str_tut_keys
@@ -321,15 +321,15 @@ _tut_last_screen:
     call menu_title_box
     ld iy, #str_tut_end_1
     ld c, #MV_TIME_Y
-    ld a, #PEN_WHITE
+    ld a, #PEN_TEXT
     call menu_text_centred
     ld iy, #str_tut_end_2
     ld c, #MV_TIME_Y + 12
-    ld a, #PEN_WHITE
+    ld a, #PEN_TEXT
     call menu_text_centred
     ld iy, #str_tut_end_3
     ld c, #MV_TIME_Y + 24
-    ld a, #PEN_WHITE
+    ld a, #PEN_TEXT
     call menu_text_centred
     ld iy, #str_rules_key         ; "PRESS ANY KEY"
     jp ui_help_centred
@@ -363,7 +363,7 @@ _tut_blink_stop:
     dec a
     ld (hint_pos), a
     ld (fc_override), a
-    ld a, #PEN_WHITE
+    ld a, #PEN_BLACK
     ld (hint_pen), a
     ret
 
@@ -373,7 +373,7 @@ _tut_text_clear:
     ld c, #TUT_TEXT_Y
     ld d, #HELP_WIDTH
     ld e, #16
-    xor a                         ; PEN_BLACK
+    ld a, #PEN_BG
     jp ui_rect
 
 ;; In: B = row, C = column. Out: DE = row * 5 + column. Preserves BC, HL.

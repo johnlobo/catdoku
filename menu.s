@@ -15,28 +15,26 @@ level_select_diff:: .db 0     ; current difficulty (0-4)
 level_select_item:: .db 0     ; current level within difficulty (0-39)
 game_state:: .db 0           ; global game state (STATE_*)
 
-str_menu_title:: .asciz "CATDOKU"
-str_menu_new:: .asciz "NEW GAME"
-str_menu_cont:: .asciz "CONTINUE"
-str_menu_rules: .asciz "RULES"
-str_cn_question: .asciz "ERASE ALL PROGRESS?"
-str_cn_detail_1: .asciz "COMPLETED LEVELS AND BEST TIMES"
-str_cn_detail_2: .asciz "WILL BE DELETED"
-str_cn_keys: .asciz "RETURN:YES   ESC:NO"
-str_menu_auto_on: .asciz "AUTO MARK:ON"
-str_menu_auto_off: .asciz "AUTO MARK:OFF"
-str_menu_music_on: .asciz "MUSIC:ON"
-str_menu_music_off: .asciz "MUSIC:OFF"
-str_ls_title: .asciz "SELECT LEVEL"
-str_ls_best: .asciz "BEST:"
+str_menu_new:: .asciz "NUEVA PARTIDA"
+str_menu_cont:: .asciz "CONTINUAR"
+str_menu_rules: .asciz "REGLAS"
+str_cn_question: .asciz "BORRAR TODO EL PROGRESO?"
+str_cn_detail_1: .asciz "NIVELES COMPLETADOS Y RECORDS"
+str_cn_detail_2: .asciz "SE PERDERAN"
+str_cn_keys: .asciz "RETURN:SI   ESC:NO"
+str_menu_auto_on: .asciz "MARCA AUTO:SI"
+str_menu_auto_off: .asciz "MARCA AUTO:NO"
+str_menu_music_on: .asciz "MUSICA:SI"
+str_menu_music_off: .asciz "MUSICA:NO"
+str_ls_best: .asciz "MEJOR:"
 str_ls_none: .asciz "--"
-str_ls_help: .asciz "RETURN:PLAY SPACE:DIFFICULTY ESC:BACK"
-str_diff_0: .asciz "EASY"
-str_diff_1: .asciz "MEDIUM"
-str_diff_2: .asciz "HARD"
-str_diff_3: .asciz "EXPERT"
-str_diff_4: .asciz "MASTER"
-ls_diff_names: .dw str_diff_0, str_diff_1, str_diff_2, str_diff_3, str_diff_4
+str_ls_help: .asciz "RET:JUGAR ESP:DIFICULTAD ESC:VOLVER"
+str_diff_0: .asciz "FACIL"
+str_diff_1: .asciz "MEDIO"
+str_diff_2: .asciz "DIFICIL"
+str_diff_3: .asciz "EXPERTO"
+str_diff_4: .asciz "MAESTRO"
+ls_diff_names:: .dw str_diff_0, str_diff_1, str_diff_2, str_diff_3, str_diff_4
 ls_prev_item: .db 0
 ls_keys: .db 0
 ls_item: .db 0
@@ -424,13 +422,13 @@ _ls_draw_all:
     ld a, #0xFF                   ; no old difficulty to undo
     ld (ls_old_diff), a
 _ls_keep_background:
-    ;; difficulty name, yellow in the teal box
+    ;; difficulty name, yellow in its card
     ld b, #LS_DIFF_X
     ld c, #LS_DIFF_Y
     ld d, #LS_DIFF_W
     ld e, #LS_DIFF_H
-    ld h, #PEN_SEA_GREEN
-    ld l, #PEN_TEAL
+    ld h, #PEN_CARD
+    ld l, #PEN_CARD
     call ui_box
     ld a, (level_select_diff)
     add a, a
@@ -501,10 +499,9 @@ _lid_yes:
     ld a, #1
     ret
 
-;; In: A = item. Its box at x 10 + (i%8)*18, y 54 + (i/8)*20: yellow with
-;; orange border when selected, else olive border on dark red or black
-;; (alternating, as the design); the number black when selected, sea green
-;; when completed, white otherwise.
+;; In: A = item. Its card at x LS_BOX_X + (i%8)*18, y LS_BOX_Y + (i/8)*20:
+;; yellow with a purple number when selected, else violet with the number
+;; green when completed, pastel yellow otherwise (as in the background).
 _ls_draw_item:
     ld (ls_item), a
     and #7
@@ -549,34 +546,23 @@ _ls_tens_done:
     ld a, (ls_item)
     cp b
     jr nz, _ls_normal
-    ld a, #PEN_BLACK
+    ld a, #PEN_PURPLE
     ld (ls_text_pen), a
-    ld h, #PEN_ORANGE
-    ld l, #PEN_YELLOW
+    ld h, #PEN_ACCENT
+    ld l, #PEN_ACCENT
     jr _ls_box
 _ls_normal:
     ld a, (ls_item)
     call _ls_level_id
     call save_is_completed
     or a
-    ld a, #PEN_WHITE
+    ld a, #PEN_TEXT
     jr z, _ls_pen
-    ld a, #PEN_SEA_GREEN
+    ld a, #PEN_DONE
 _ls_pen:
     ld (ls_text_pen), a
-    ;; fill: dark red when column + row is even, else black
-    ld a, (ls_item)
-    ld c, a
-    srl a
-    srl a
-    srl a
-    add a, c                      ; row + item: same parity as row + column
-    and #1
-    ld l, #PEN_DARK_RED
-    jr z, _ls_fill
-    ld l, #PEN_BLACK
-_ls_fill:
-    ld h, #PEN_OLIVE
+    ld h, #PEN_CARD
+    ld l, #PEN_CARD
 _ls_box:
     ld a, (ls_x)
     ld b, a
@@ -601,8 +587,8 @@ _ls_draw_best:
     ld c, #LS_BEST_Y
     ld d, #LS_BEST_W
     ld e, #LS_BEST_H
-    ld h, #PEN_ORANGE
-    ld l, #PEN_DARK_RED
+    ld h, #PEN_CARD
+    ld l, #PEN_CARD
     call ui_box
     ld iy, #str_ls_best
     ld b, #LS_BEST_X + 8
@@ -615,15 +601,15 @@ _ls_draw_best:
     ld a, h
     or l
     jr z, _ls_no_best
-    ld b, #LS_BEST_X + 32
+    ld b, #LS_BEST_X + 34
     ld c, #LS_BEST_Y + 5
-    ld a, #PEN_WHITE
+    ld a, #PEN_TEXT
     jp game_draw_number_at
 _ls_no_best:
     ld iy, #str_ls_none
-    ld b, #LS_BEST_X + 32
+    ld b, #LS_BEST_X + 34
     ld c, #LS_BEST_Y + 5
-    ld a, #PEN_WHITE
+    ld a, #PEN_TEXT
     jp ui_text
 
 ;; In: A = menu item after moving up / down. Out: A, skipping CONTINUE (1)
@@ -664,11 +650,11 @@ confirm_new_update::
     call menu_title_box
     ld iy, #str_cn_detail_1
     ld c, #95
-    ld a, #PEN_WHITE
+    ld a, #PEN_TEXT
     call menu_text_centred
     ld iy, #str_cn_detail_2
     ld c, #105
-    ld a, #PEN_WHITE
+    ld a, #PEN_TEXT
     call menu_text_centred
     ld iy, #str_cn_keys
     jp ui_help_centred
@@ -728,7 +714,7 @@ _ru_line:
     push hl
     push de
     pop iy
-    ld a, #PEN_WHITE
+    ld a, #PEN_TEXT
     call menu_text_centred
     pop hl
     jr _ru_line
@@ -765,18 +751,18 @@ rules_lines:
     .db 164
     .dw str_rules_9
     .db 0
-str_rules_title: .asciz "RULES"
-str_rules_1: .asciz "PLACE ONE CAT IN EVERY ROW"
-str_rules_2: .asciz "IN EVERY COLUMN"
-str_rules_3: .asciz "AND IN EVERY COLOUR REGION"
-str_rules_4: .asciz "CATS NEVER TOUCH EACH OTHER"
-str_rules_5: .asciz "NOT EVEN DIAGONALLY"
-str_rules_6: .asciz "NO GUESSING NEEDED: MARK WITH X"
-str_rules_7: .asciz "A WRONG CAT COSTS YOUR ONLY LIFE"
-str_rules_8: .asciz "THE SECOND ONE ENDS THE GAME"
-str_rules_9: .asciz "HINTS ADD TIME: 15 S THEN 30 THEN 45"
-str_rules_key:: .asciz "PRESS ANY KEY"
-str_rules_help: .asciz "RETURN:TUTORIAL  ESC:BACK"
+str_rules_title: .asciz "REGLAS"
+str_rules_1: .asciz "PON UN GATO EN CADA FILA"
+str_rules_2: .asciz "EN CADA COLUMNA"
+str_rules_3: .asciz "Y EN CADA REGION DE COLOR"
+str_rules_4: .asciz "LOS GATOS NUNCA SE TOCAN"
+str_rules_5: .asciz "NI SIQUIERA EN DIAGONAL"
+str_rules_6: .asciz "NO HACE FALTA ADIVINAR: MARCA CON X"
+str_rules_7: .asciz "UN GATO MAL PUESTO TE QUITA LA VIDA"
+str_rules_8: .asciz "EL SEGUNDO TERMINA LA PARTIDA"
+str_rules_9: .asciz "CADA PISTA SUMA TIEMPO: 15, 30, 45 S"
+str_rules_key:: .asciz "PULSA UNA TECLA"
+str_rules_help: .asciz "RETURN:TUTORIAL  ESC:VOLVER"
 
 ;; ----------------------------------------------------------------------------
 ;; _menu_redraw_moved
@@ -798,10 +784,10 @@ _menu_draw_item:
     ld (mdi_item), a
     ld c, a
     add a, a
+    add a, c
     add a, a
     add a, a
-    add a, a
-    sub c                         ; x15 (MENU_ITEM_STEP)
+    add a, a                      ; x24 (MENU_ITEM_STEP)
     add a, #MENU_ITEM_Y
     ld (mdi_y), a
     ld a, (menu_selection)
@@ -809,22 +795,22 @@ _menu_draw_item:
     ld a, (mdi_item)
     cp b
     jr nz, _mdi_normal
-    ld a, #PEN_BLACK
+    ld a, #PEN_PURPLE
     ld (mdi_pen), a
-    ld h, #PEN_ORANGE
-    ld l, #PEN_YELLOW
+    ld h, #PEN_ACCENT
+    ld l, #PEN_ACCENT
     call _mdi_box
     ld hl, #menu_paw
-    ld b, #MENU_BOX_X + 5
+    ld b, #MENU_BOX_X + 3
     ld a, (mdi_y)
-    add a, #4
+    add a, #6
     ld c, a
     ld de, #0x0505
-    ld a, #PEN_DARK_RED
+    ld a, #PEN_BG
     call ui_pattern
     jr _mdi_text
 _mdi_normal:
-    ld a, #PEN_WHITE
+    ld a, #PEN_TEXT
     ld (mdi_pen), a
     ld a, (mdi_item)
     cp #1
@@ -834,8 +820,8 @@ _mdi_normal:
     ld a, #PEN_GREY
     ld (mdi_pen), a
 _mdi_box_normal:
-    ld h, #PEN_OLIVE
-    ld l, #PEN_DARK_RED
+    ld h, #PEN_CARD
+    ld l, #PEN_CARD
     call _mdi_box
 _mdi_text:
     ld a, (mdi_item)
@@ -868,10 +854,10 @@ _mdi_music:
 _mdi_string:
     push hl
     pop iy
-    ld b, #MENU_BOX_X
-    ld d, #MENU_BOX_W
+    ld b, #MENU_BOX_X + 6         ; centred right of the paw
+    ld d, #MENU_BOX_W - 6
     ld a, (mdi_y)
-    add a, #4
+    add a, #6
     ld c, a
     ld a, (mdi_pen)
     jp ui_text_in
@@ -918,8 +904,8 @@ _mtb_len_done:
     push de
     push iy
     ld e, #MENU_TITLE_BOX_H
-    ld h, #PEN_ORANGE
-    ld l, #PEN_DARK_RED
+    ld h, #PEN_CARD
+    ld l, #PEN_CARD
     call ui_box
     pop iy
     pop de
@@ -1016,24 +1002,21 @@ menu_blink_left:: .db 0
 menu_blink_cat:: .db 0
 menu_eyes_closed: .dw menu_grey_closed, menu_orange_closed
 menu_eyes_open: .dw menu_grey_open, menu_orange_open
-;; Grey cat: each eye is 2 pixels wide, dark blue on lines 86-87 and black on
-;; 88-91; closed, grey fur with a black lid 4 pixels wide on lines 90-91.
+;; Menu cats (ui_menu.png): each eye is a black block, open in the
+;; background; closed, its upper half takes the fur colour.
+;; Grey cat: eyes 4 pixels x 8 lines at x 48 and 58, line 132.
 menu_grey_closed:
-    .db 50, 86, 2, 4, PEN_GREY,   49, 90, 4, 2, PEN_BLACK
-    .db 60, 86, 2, 4, PEN_GREY,   59, 90, 4, 2, PEN_BLACK
+    .db 48, 132, 4, 4, PEN_GREY,    58, 132, 4, 4, PEN_GREY
     .db 0xFF
 menu_grey_open:
-    .db 49, 90, 4, 2, PEN_GREY,   50, 86, 2, 2, PEN_DARK_BLUE,   50, 88, 2, 4, PEN_BLACK
-    .db 59, 90, 4, 2, PEN_GREY,   60, 86, 2, 2, PEN_DARK_BLUE,   60, 88, 2, 4, PEN_BLACK
+    .db 48, 132, 4, 4, PEN_BLACK,   58, 132, 4, 4, PEN_BLACK
     .db 0xFF
-;; Orange cat: each eye is black, 2x2 on lines 90-91; closed, orange fur and
-;; a black lid 4 pixels wide on line 91.
+;; Orange cat: black eyes 4 pixels x 10 lines at x 12 and 22, line 120;
+;; closed, orange fur over a dark red lid of 5 lines.
 menu_orange_closed:
-    .db 98, 90, 2, 1, PEN_ORANGE,   97, 91, 4, 1, PEN_BLACK
-    .db 108, 90, 2, 1, PEN_ORANGE,  107, 91, 4, 1, PEN_BLACK
+    .db 12, 120, 4, 5, PEN_ORANGE,   22, 120, 4, 5, PEN_ORANGE
+    .db 12, 125, 4, 5, PEN_DARK_RED, 22, 125, 4, 5, PEN_DARK_RED
     .db 0xFF
 menu_orange_open:
-    .db 97, 91, 4, 1, PEN_ORANGE,   98, 90, 2, 2, PEN_BLACK
-    .db 107, 91, 4, 1, PEN_ORANGE,  108, 90, 2, 2, PEN_BLACK
+    .db 12, 120, 4, 10, PEN_BLACK,   22, 120, 4, 10, PEN_BLACK
     .db 0xFF
-

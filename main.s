@@ -9,10 +9,9 @@
 .area _DATA
 game_status:: .db 0              ; 0x5A once running, else error code
 catdoku_game_palette::
-    ;; The 13 colours of the design (assets/palette.json, PEN_* in common.inc),
-    ;; pen 13 violet (region 1), pens 14 lime and 15 pastel blue (regions 9 and
-    ;; 10 of the 11x11 boards).
-    .db 0x14, 0x04, 0x00, 0x06, 0x0A, 0x0F, 0x1C, 0x0E, 0x1E, 0x02, 0x1B, 0x0C, 0x0B, 0x1D, 0x1A, 0x1F
+    ;; The 16 colours of the CatDokuApp style (assets/palette.json, PEN_* in
+    ;; common.inc): purple background, violet cards, yellow accent, pastel regions.
+    .db 0x14, 0x18, 0x00, 0x1D, 0x0A, 0x0F, 0x1C, 0x0E, 0x03, 0x19, 0x1B, 0x0C, 0x0B, 0x07, 0x1A, 0x1F
 
 .area _CODE
 
@@ -236,7 +235,7 @@ _mv_label_number:
     pop de
     ld c, e
     ld iy, #game_seconds_buf
-    ld a, #PEN_WHITE
+    ld a, #PEN_TEXT
     jp ui_text
 
 ;; E += length of the NUL-ended string at HL. Modifies: AF, HL, E.
@@ -299,8 +298,8 @@ _ml_window:
     ld c, #ML_BOX_Y
     ld d, #ML_BOX_W
     ld e, #ML_BOX_H
-    ld h, #PEN_ORANGE
-    ld l, #PEN_DARK_RED
+    ld h, #PEN_ACCENT
+    ld l, #PEN_CARD
     call ui_box
     pop iy
     ld b, #ML_BOX_X
@@ -312,13 +311,13 @@ _ml_window:
     ld b, #ML_BOX_X
     ld d, #ML_BOX_W
     ld c, #ML_BOX_Y + 16
-    ld a, #PEN_WHITE
+    ld a, #PEN_TEXT
     call ui_text_in
     ld iy, #str_press_key
     ld b, #ML_BOX_X
     ld d, #ML_BOX_W
     ld c, #ML_BOX_Y + 26
-    ld a, #PEN_WHITE
+    ld a, #PEN_TEXT
     jp ui_text_in
 
 main_lost:
@@ -342,18 +341,18 @@ _main_to_level_select:
     ld (menu_dirty), a
     jp main_loop
 
-ML_BOX_X = 36                     ; game over box over the board
+ML_BOX_X = 18                     ; game over box over the board (centred on it)
 ML_BOX_Y = 80
 ML_BOX_W = 88
 ML_BOX_H = 39
-str_lost_1: .asciz "NO CAT THERE"
-str_lost_2: .asciz "GAME OVER"
-str_life_lost: .asciz "0 LIVES LEFT"
-str_press_key: .asciz "PRESS ANY KEY"
-str_best: .asciz "BEST:"
-str_new_best: .asciz "NEW BEST!"
-str_victory_help: .asciz "RETURN:NEXT LEVEL  ESC:LEVEL SELECT"
-str_victory_help_last: .asciz "ESC:LEVEL SELECT"
+str_lost_1: .asciz "AHI NO HABIA GATO"
+str_lost_2: .asciz "FIN DE LA PARTIDA"
+str_life_lost: .asciz "TE QUEDAN 0 VIDAS"
+str_press_key: .asciz "PULSA UNA TECLA"
+str_best: .asciz "MEJOR:"
+str_new_best: .asciz "NUEVO RECORD!"
+str_victory_help: .asciz "RETURN:SIGUIENTE  ESC:NIVELES"
+str_victory_help_last: .asciz "ESC:NIVELES"
 
 ;; ---- Keyboard bindings table ----
 catdoku_bindings:

@@ -26,6 +26,8 @@ CATDOKU_NO_DISK = 0
 .globl audio_songStart, audio_sfxSoundEffects
 .globl music_sfx, music_update, music_hold
 .globl fwk_audio_active, music_init, music_toggle, music_check_key, menu_draw_item, save_get_music, save_toggle_music, cpct_isKeyPressed_asm
+.globl ls_diff_names
+.globl board_cell_class, board_layout_game, board_layout_full, board_area_x, board_area_w, board_area_cy
 .globl board_cell_w, board_cell_h, board_cell_xy, board_mul, board_x, board_y
 .globl board_load_level, board_get_cell, board_set_cell, board_check_win, board_get_hint, board_get_mark
 .globl menu_update, level_select_update, rules_update, confirm_new_update, game_update, game_draw_number_at, game_format_number, game_seconds_buf, game_prev_best, game_new_best, game_lives, game_hints_used, current_level_id, level_select_diff, level_select_item, menu_dirty, menu_title_box, menu_text_centred
@@ -48,6 +50,7 @@ CATDOKU_NO_DISK = 0
 .globl hint_active, hint_on, hint_timer, hint_toggles, hint_pos, hint_pen, fc_override
 .globl catdoku_save_buffer, catdoku_save_count
 .globl catdoku_cat_blink_pixels, catdoku_cat_hop_pixels, catdoku_cat_small_blink_pixels, catdoku_cat_small_hop_pixels
+.globl catdoku_cat_mid_pixels, catdoku_mark_mid_pixels, catdoku_cat_mid_blink_pixels, catdoku_cat_mid_hop_pixels
 .globl catdoku_anim_hold, game_rand, game_anim_reset, game_wave_update, game_finish_win
 .globl cpct_setPalette_asm, cpct_setPALColour_asm, cpct_drawSolidBox_asm, cpct_px2byteM0_asm
 
@@ -76,47 +79,44 @@ WAVE_HOP = 6                      ; frames a cat stays up
 WAVE_PAUSE = 25                   ; after the last cat, before LEVEL COMPLETE!
 
 ;; ---- Main menu: NEW GAME, CONTINUE, RULES, AUTO MARK, MUSIC ----
-MENU_BOX_X = 35
-MENU_BOX_W = 90
-MENU_BOX_H = 13
-MENU_ITEM_Y = 116                 ; top of the first box
-MENU_ITEM_STEP = 15                ; 5 boxes of 13 lines: 116..188
+MENU_BOX_X = 84                   ; the item cards, right of the cats
+MENU_BOX_W = 72
+MENU_BOX_H = 17
+MENU_ITEM_Y = 56                  ; top of the first card
+MENU_ITEM_STEP = 24               ; 5 cards of 17 lines: 56..168
 MENU_ITEM_AUTO_MARK = 3
 MENU_ITEM_MUSIC = 4                ; the last item
 
 ;; ---- Level select: 8 x 5 boxes, difficulty box, BEST box ----
 LS_BOX_X = 10                     ; first column; then every LS_BOX_STEP_X
-LS_BOX_Y = 54
+LS_BOX_Y = 32
 LS_BOX_STEP_X = 18
 LS_BOX_STEP_Y = 20
 LS_BOX_W = 14
 LS_BOX_H = 15
-LS_DIFF_X = 53
-LS_DIFF_Y = 32
-LS_DIFF_W = 54
+LS_DIFF_X = 100
+LS_DIFF_Y = 4
+LS_DIFF_W = 56
 LS_DIFF_H = 15
-LS_BEST_X = 52
-LS_BEST_Y = 156
-LS_BEST_W = 56
+LS_BEST_X = 44
+LS_BEST_Y = 140
+LS_BEST_W = 72
 LS_BEST_H = 15
 
 ;; ---- Game screen ----
 ;; LIVES and TIME boxes, both drawn by the code: 50x15 each, 6 pixels apart,
 ;; centred on the screen as a pair (27..76 and 83..132, middle 79.5).
-LIVES_BOX_X = 27
-LIVES_BOX_Y = 9
-LIVES_BOX_W = 50
-LIVES_BOX_H = 15
-LIVES_TEXT_X = 38                 ; "LIVES:1": 27 pixels, (50 - 27) / 2 into the box
-TIME_FRAME_X = 83                 ; the TIME box with its border
-TIME_FRAME_Y = 9
-TIME_FRAME_W = 50
-TIME_FRAME_H = 15
-TIME_BOX_X = 84                   ; its inside, cleared before the seconds
-TIME_BOX_Y = 10
-TIME_BOX_W = 48
-TIME_BOX_H = 13
-TIME_TEXT_Y = 14
+HUD_TITLE_X = 4                   ; level name, double height
+HUD_TITLE_Y = 5
+HUD_SIZE_X = 127                  ; board size, above the panel
+HUD_SIZE_Y = 9
+HUD_VALUE_X = 127                 ; values inside the panel cards (x 124..157)
+HUD_LIVES_Y = 32                  ; VIDAS card: lines 20..41
+HUD_TIME_Y = 59                   ; TIEMPO card: 46..75, double height digits
+HUD_BEST_Y = 92                   ; MEJOR card: 80..101
+HUD_HINT_Y = 118                  ; PISTA card (yellow): 106..127
+HUD_VALUE_CLEAR = 0x1D06          ; 29 pixels x 6 lines
+HUD_TIME_CLEAR = 0x1D0C           ; 29 pixels x 12 lines
 HINT_COST_SECONDS = 15            ; hint k of a game adds k * 15 s
 
 ;; ---- Help bar (backgrounds: x 6..153, text rows 186..191) ----
@@ -168,7 +168,13 @@ CATDOKU_MAX_N = 11
 CATDOKU_MAX_CATS = 11
 CATDOKU_MAX_CELLS = 121           ; CATDOKU_MAX_N * CATDOKU_MAX_N
 ;; hint.s units: rows, columns, regions, CATDOKU_MAX_N each (unit = MAX_N * family + item)
-CELL_SMALL_N = 10                 ; from this size cells are 10x12 pixels (5 bytes), else 16x16
+CELL_MID_N = 7                    ; from this size cells are 12x16 pixels (6 bytes)
+CELL_SMALL_N = 10                 ; from this size 10x12 (5 bytes x 12 lines); below 7, 16x16
+;; Game screen: the board is centred left of the panel (board_layout_game)
+GAME_AREA_X = 2                   ; bytes 2..60 (pixels 4..121)
+GAME_AREA_W = 59
+GAME_AREA_CY = 103                ; middle line of the board area
+GAME_AREA_WX = 0x3B02             ; GAME_AREA_W * 256 + GAME_AREA_X
 HINT_UNITS = 33                   ; 3 * CATDOKU_MAX_N
 HINT_UNITS_2 = 22                 ; 2 * CATDOKU_MAX_N: first region unit
 HINT_UNIT_TABLES = 66             ; h_has + h_cnt
@@ -184,23 +190,30 @@ CATDOKU_LEVELS_PER_DIFF = 40      ; CATDOKU_NUM_LEVELS / CATDOKU_DIFFICULTIES
 ;; its region, then a 1-pixel gap (black between regions, region colour with a
 ;; 2-pixel tick inside one). board_x / board_y: board.s, centred for each n.
 
-;; ---- Palette: assets/palette.json, main.s, copied from the design ----
-PEN_BLACK = 0
-PEN_DARK_BLUE = 1                 ; box corners, cat outline and X shadow
-PEN_GREY = 2                      ; disabled menu item
-PEN_TEAL = 3
-PEN_YELLOW = 4
-PEN_PINK = 5
-PEN_DARK_RED = 6
-PEN_ORANGE = 7
-PEN_OLIVE = 8
-PEN_SEA_GREEN = 9
-PEN_CYAN = 10
-PEN_RED = 11
-PEN_WHITE = 12
-PEN_VIOLET = 13                   ; region 1 (game.s, fc_region_pens)
-PEN_LIME = 14                     ; region 9 (11x11 boards)
-PEN_PASTEL_BLUE = 15              ; region 10 (11x11 boards)
+;; ---- Palette: assets/palette.json, main.s and save.s (CatDokuApp style) ----
+PEN_BLACK = 0                     ; region borders, cursor shadow; transparent in sprites
+PEN_PURPLE = 1                    ; screen background, cat outline, X
+PEN_GREY = 2                      ; lines inside a region, disabled item, region 10
+PEN_VIOLET = 3                    ; cards
+PEN_YELLOW = 4                    ; accent: selected card, titles, cursor marks, region 9
+PEN_PMAGENTA = 5                  ; secondary text, board frame, region 3
+PEN_DARK_RED = 6                  ; cat stripes
+PEN_ORANGE = 7                    ; cat fur, region 6
+PEN_PYELLOW = 8                   ; main text, region 0
+PEN_PGREEN = 9                    ; completed levels, region 2
+PEN_PCYAN = 10                    ; region 1
+PEN_RED = 11                      ; heart, a wrong cat
+PEN_WHITE = 12                    ; cursor, whiskers, region 8
+PEN_PINK = 13                     ; region 4
+PEN_LIME = 14                     ; region 7
+PEN_PBLUE = 15                    ; region 5
+;; Roles
+PEN_BG = PEN_PURPLE
+PEN_CARD = PEN_VIOLET
+PEN_ACCENT = PEN_YELLOW
+PEN_TEXT = PEN_PYELLOW
+PEN_TEXT2 = PEN_PMAGENTA
+PEN_DONE = PEN_PGREEN
 MV_TITLE_Y = 60                   ; victory screen: title box (21 lines)
 MV_TIME_Y = 96                    ; "TIME:n" centred
 MV_BEST_Y = 108                   ; "BEST:n" or "NEW BEST!"

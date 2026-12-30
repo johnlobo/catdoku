@@ -11,7 +11,11 @@
 ;; ---- Data area ----
 .area _DATA
 board_x:: .db 31                 ; screen byte of column 0 (board_load_level)
-board_cell_w:: .db 8              ; cell width in bytes: 8 (16 px), 5 (10 px) from CELL_SMALL_N
+board_cell_w:: .db 8              ; cell width in bytes: 8 (16 px), 6 (12 px) or 5 (10 px)
+board_cell_class:: .db 0          ; 0, 1, 2: the row of game.s cell_sizes (board_layout)
+board_area_x:: .db GAME_AREA_X    ; the area the board is centred in (board_layout)
+board_area_w:: .db GAME_AREA_W
+board_area_cy:: .db GAME_AREA_CY
 board_cell_h:: .db 16             ; cell height in lines: 16, or 12
 board_y:: .db 81                 ; screen line of row 0
 
@@ -47,58 +51,31 @@ catdoku_temp_val:: .ds 4          ; 4 bytes: board_load_level keeps packed/unpac
 ;; ----------------------------------------------------------------------------
 board_load_level::
     push af
-    ;; Calculate table offset: level_id * 6
+    ;; Table entry: level_id * 3 = offset of the last packed byte (2),
+    ;; unpacked size (1)
     ld l, a
     ld h, #0
-    add hl, hl           ; *2
     ld d, h
     ld e, l
-    add hl, hl           ; *4
-    add hl, de           ; *6
+    add hl, hl           ; *2
+    add hl, de           ; *3
     ld de, #catdoku_level_table
     add hl, de           ; HL = pointer to entry
-    ;; Read entry: offset(2), packed_size(2), unpacked_size(2)
     ld e, (hl)
     inc hl
-    ld d, (hl)           ; DE = offset
+    ld d, (hl)           ; DE = offset of the last packed byte
     inc hl
-    ld a, (hl)
-    inc hl
-    ld (catdoku_temp_val), a       ; packed_size low
-    ld a, (hl)
-    inc hl
-    ld (catdoku_temp_val + 1), a   ; packed_size high
-    ld a, (hl)
-    inc hl
-    ld (catdoku_temp_val + 2), a   ; unpacked_size low
-    ld a, (hl)
-    ld (catdoku_temp_val + 3), a   ; unpacked_size high
-
-    ;; HL = catdoku_levels_packed + offset
-    push de
+    ld a, (hl)           ; A = unpacked size
     ld hl, #catdoku_levels_packed
-    pop de
-    add hl, de
-    ;; HL = packed start; compute packed end = start + packed_size - 1
-    ld a, (catdoku_temp_val)
-    ld e, a
-    ld a, (catdoku_temp_val + 1)
-    ld d, a
-    ;; DE = packed_size
-    add hl, de
-    dec hl
-    ;; HL = packed end (source end for zx7b)
+    add hl, de           ; HL = source end for zx7b
     push hl
     ;; DE (dest end) = decomp_buffer + unpacked_size - 1
-    ld a, (catdoku_temp_val + 2)
-    ld e, a
-    ld a, (catdoku_temp_val + 3)
-    ld d, a
-    ;; DE = unpacked_size
-    ld hl, #catdoku_decomp_buffer
-    add hl, de
-    dec hl
-    ;; HL = dest end
+    ld hl, #catdoku_decomp_buffer - 1
+    add a, l
+    ld l, a
+    adc a, h
+    sub l
+    ld h, a
     ex de, hl
     pop hl
     ;; HL = source end, DE = dest end
@@ -327,39 +304,66 @@ _bl_clear_marks:
     inc hl
     djnz _bl_clear_marks
 
-    call board_layout
+    call board_layout_game
     pop af
     ret
 
 ;; ----------------------------------------------------------------------------
-;; board_layout
-;;   Cell size and position of the board for catdoku_n. Modifies: AF, BC.
+;; board_layout / board_layout_game / board_layout_full
+;;   Cell size and position of the board for catdoku_n. The cell size class
+;;   (board_cell_class, the row of game.s cell_sizes): 0 = 16x16 pixels (8
+;;   bytes x 16 lines) up to CELL_MID_N - 1, 1 = 12x16 (6 bytes) up to
+;;   CELL_SMALL_N - 1, 2 = 10x12 (5 bytes x 12 lines). The board is centred
+;;   in an area: board_area_x and board_area_w (bytes), board_area_cy (its
+;;   middle line). board_layout_game uses the game screen's area (left of the
+;;   panel); board_layout_full the whole screen (the tutorial).
+;;   Modifies: AF, BC.
 ;; ----------------------------------------------------------------------------
+board_layout_game::
+    ld bc, #GAME_AREA_WX          ; B = width, C = first byte
+    ld a, #GAME_AREA_CY
+    jr _bly_area
+board_layout_full::
+    ld bc, #0x5000                ; 80 bytes from byte 0
+    ld a, #102
+_bly_area:
+    ld (board_area_cy), a
+    ld a, c
+    ld (board_area_x), a
+    ld a, b
+    ld (board_area_w), a
 board_layout::
-    ;; Cell size: 16x16 pixels (8 bytes x 16 lines) up to 9x9, 10x12 (5 bytes x
-    ;; 12 lines) from CELL_SMALL_N on, so 11x11 fits and the cells look
-    ;; squarer (Mode 0 pixels are wider than tall).
+    push de
     ld a, (catdoku_n)
-    cp #CELL_SMALL_N
     ld bc, #0x0810                ; B = 8 bytes, C = 16 lines
+    ld e, #0
+    cp #CELL_MID_N
+    jr c, _bl_cell
+    ld bc, #0x0610                ; 6 bytes, 16 lines
+    inc e
+    cp #CELL_SMALL_N
     jr c, _bl_cell
     ld bc, #0x050C                ; 5 bytes, 12 lines
+    inc e
 _bl_cell:
+    ld a, e
+    ld (board_cell_class), a
     ld a, b
     ld (board_cell_w), a
     ld a, c
     ld (board_cell_h), a
-    ;; Centre the board: board_x = (80 - n * w) / 2 bytes, board_y =
-    ;; 102 - n * h / 2 lines. For n = 9 it sits where the design puts it
-    ;; (x 8, y 30).
+    ;; board_x = area x + (area width - n * w) / 2, board_y = area middle - n * h / 2
     ld a, (catdoku_n)
     ld b, a
     ld a, (board_cell_w)
     call board_mul                ; A = n * w
     ld b, a
-    ld a, #80
+    ld a, (board_area_w)
     sub b
     srl a
+    ld b, a
+    ld a, (board_area_x)
+    add a, b
     ld (board_x), a
     ld a, (catdoku_n)
     ld b, a
@@ -367,9 +371,10 @@ _bl_cell:
     call board_mul                ; A = n * h
     srl a
     ld b, a
-    ld a, #102
+    ld a, (board_area_cy)
     sub b
     ld (board_y), a
+    pop de
     ret
 
 ;; ----------------------------------------------------------------------------

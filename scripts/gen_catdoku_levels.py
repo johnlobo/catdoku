@@ -290,10 +290,11 @@ def main():
         f.write(f"catdoku_decomp_buffer:: .ds {buffer}    ;; decompression buffer (largest level)\n\n")
         f.write(".area _CODE\n\n")
         f.write(".globl catdoku_decomp_buffer, catdoku_level_table, catdoku_levels_packed\n\n")
-        f.write(f";; Level table: {len(entries)} entries x 6 bytes (offset, packed_size, unpacked_size)\n")
+        f.write(f";; Level table: {len(entries)} entries x 3 bytes (offset of the last packed\n")
+        f.write(";; byte, unpacked_size); each level starts after the previous one\n")
         f.write("catdoku_level_table::\n")
         for offset, packed_size, unpacked_size in entries:
-            f.write(f"    .dw {offset}, {packed_size}, {unpacked_size}\n")
+            f.write(f"    .dw {offset + packed_size - 1}\n    .db {unpacked_size}\n")
         f.write("\n")
         f.write(";; Compressed level data\n")
         f.write("catdoku_levels_packed::\n")
